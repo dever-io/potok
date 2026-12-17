@@ -1,6 +1,6 @@
 {
   "name": "potok-workspace",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -23,9 +23,11 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@xyflow/react": "^12.12.1",
     "express": "^5.3.0",
+    "fflate": "^0.8.4",
     "ipaddr.js": "^2.5.0",
     "lucide-react": "^1.93.0",
     "mqtt": "^5.18.0",
+    "papaparse": "^5.7.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"

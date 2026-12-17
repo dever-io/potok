@@ -82,6 +82,7 @@ export type PipelineState = {
   schedule?: { at: string; auto: boolean; enabled: boolean; notice?: string }
 }
 export type Data = {
+  fileProjects: string[]
   pipelines: PipelineState[]
   timeZone: string
   me: Person
@@ -104,6 +105,9 @@ export type Screen =
   | 'addTeam'
   | 'project'
   | 'addProject'
+  | 'import'
+  | 'experiments'
+  | 'files'
   | 'agent'
   | 'mcp'
   | 'settings'
@@ -147,11 +151,21 @@ export const isAgent = (a?: Person | Agent): a is Agent => !!a && 'provider' in 
 export const isBlocked = (t: Task, p: Project) =>
   t.depends.some((id) => p.tasks.find((i) => i.id === id)?.status !== 'done')
 export async function request(route: string, body?: object) {
+  if (route === 'import_project' && body && 'archive' in body && body.archive instanceof Blob) {
+    const { archive, ...input } = body
+    const form = new FormData()
+    form.append('project', JSON.stringify(input))
+    form.append('archive', archive, 'project.zip')
+    route = 'project-files'
+    body = form
+  }
   const r = await fetch(
     '/api/' + route,
-    body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-      : {},
+    body instanceof FormData
+      ? { method: 'POST', body }
+      : body
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        : {},
   )
   const json = await r.json()
   if (!r.ok) throw new Error(json.error || 'Не удалось сохранить')

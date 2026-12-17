@@ -7,6 +7,8 @@ import {
   ChevronsUpDown,
   ChevronDown,
   Folder,
+  FolderInput,
+  Files,
   GalleryVerticalEnd,
   List,
   Menu,
@@ -159,6 +161,11 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
   useEffect(() => {
     if (!data.canLaunch) return
     const receive = () => {
+      if (location.hash === '#experiments' || location.hash === '#import') {
+        show({ type: location.hash === '#experiments' ? 'experiments' : 'import' })
+        history.replaceState(null, '', '/')
+        return
+      }
       const token = new URLSearchParams(location.hash.slice(1)).get('run')
       if (!token) return
       history.replaceState(null, '', '/')
@@ -355,6 +362,16 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
             </button>
             <h3>
               Проекты
+              {data.canLaunch && (
+                <button
+                  title="Импорт проекта"
+                  aria-label="Импорт проекта"
+                  style={{ marginLeft: 'auto' }}
+                  onClick={() => open('import')}
+                >
+                  <FolderInput />
+                </button>
+              )}
               <button title="Создать проект" onClick={() => open('addProject')}>
                 <Plus />
               </button>
@@ -448,6 +465,17 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
               </span>
             )}
             <div className="spacer" />
+            {data.fileProjects?.includes(project.id) && (
+              <button
+                className="secondary flow-toggle"
+                title="Файлы проекта"
+                aria-label="Файлы проекта"
+                onClick={() => open('files')}
+              >
+                <Files />
+                <span>Файлы</span>
+              </button>
+            )}
             {data.canLaunch && (
               <button
                 className={'secondary flow-toggle ' + (running?.state || '')}

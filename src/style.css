@@ -2088,3 +2088,138 @@ details summary {
     align-items: stretch;
   }
 }
+
+.project-import input[type='file'] {
+  display: none;
+}
+.project-import details {
+  color: var(--muted);
+  font-size: 13px;
+}
+.project-import summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-weight: 700;
+}
+.project-import details p {
+  margin-top: 8px;
+}
+.import-choice {
+  border: 1px solid var(--line);
+  padding: 16px 14px;
+}
+.import-choice:hover {
+  border-color: #bdcfff;
+  background: #f8faff;
+}
+.import-choice > svg:first-child {
+  color: var(--blue);
+  background: var(--pale);
+  border-radius: 10px;
+  padding: 9px;
+  width: 40px;
+  height: 40px;
+}
+.import-choice > svg:last-child {
+  width: 17px;
+}
+.import-list {
+  max-height: min(36dvh, 340px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.import-list label {
+  padding: 12px;
+  flex-direction: row;
+  cursor: pointer;
+  align-items: flex-start;
+  gap: 11px;
+  overflow-wrap: anywhere;
+}
+.import-list label:hover {
+  background: #f8faff;
+}
+.import-list label + label {
+  border-top: 1px solid var(--line);
+}
+.import-list input[type='checkbox'] {
+  flex: none;
+  accent-color: var(--blue);
+  width: 17px;
+  min-height: 17px;
+  height: 17px;
+  margin: 1px 0 0;
+  box-shadow: none;
+}
+.import-list label > span {
+  min-width: 0;
+  flex: 1;
+}
+.import-list label strong {
+  color: var(--text);
+}
+.import-list small,
+.import-description {
+  display: block;
+  margin-top: 5px;
+  white-space: pre-wrap;
+}
+.import-list small svg {
+  vertical-align: middle;
+  color: #16815e;
+}
+.project-import .import-files {
+  padding: 13px 14px;
+  background: #f3f7ff;
+  border-radius: 11px;
+  overflow-wrap: anywhere;
+}
+.import-files .import-list {
+  background: white;
+}
+.import-files .login {
+  margin: 10px 0;
+}
+.file-browser .secondary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  text-decoration: none;
+  color: var(--text);
+  font-size: 13px;
+}
+.file-browser .import-list {
+  padding: 10px;
+}
+.file-browser summary {
+  font-size: 13px;
+  font-weight: 720;
+  color: var(--blue);
+  cursor: pointer;
+  padding: 10px 6px;
+  overflow-wrap: anywhere;
+}
+.file-browser summary svg {
+  vertical-align: middle;
+}
+.file-browser .flow-row {
+  padding: 8px 10px 8px 20px;
+  font-size: 13px;
+}
+.file-browser pre {
+  margin: 0;
+  padding: 14px;
+  overflow: auto;
+  max-height: 32dvh;
+  background: #f5f7fb;
+  border-radius: 10px;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.modal:has(.file-browser) {
+  width: min(660px, 94vw);
+}

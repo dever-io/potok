@@ -8,6 +8,7 @@ import { networkInterfaces } from 'node:os'
 import { db, events, hash, check, newSession, snapshot, commit } from './store.mjs'
 import { mutate } from './actions.mjs'
 import { serveMcp } from './mcp.mjs'
+import { downloadFiles, importFiles, personalFiles } from './projectFiles.mjs'
 
 const port = Number(process.env.PORT || 4317)
 const host = '127.0.0.1'
@@ -85,7 +86,16 @@ app.use('/api', (req, res, next) => {
   req.userId = session?.userId
   req.local = loopback.includes(req.socket.remoteAddress)
   req.device = req.local && !!req.userId && db.teams.some((g) => g.demo && g.owner === req.userId)
-  if (req.method === 'POST') check(req.is('application/json'), 'Ожидается JSON', 415)
+  if (req.method === 'POST') {
+    if (req.path === '/project-files') {
+      check(
+        req.device && req.get('origin') === req.protocol + '://' + req.get('host'),
+        'Только с локальной доски.',
+        403,
+      )
+      check(req.is('multipart/form-data'), 'Ожидается копия проекта.', 415)
+    } else check(req.is('application/json'), 'Ожидается JSON', 415)
+  }
   next()
 })
 function data(req, userId = req.userId) {
@@ -93,6 +103,7 @@ function data(req, userId = req.userId) {
   return {
     ...snapshot(userId),
     pipelines: canLaunch ? pipelineStatus(userId) : [],
+    fileProjects: canLaunch ? personalFiles(userId).map((a) => a.projectId) : [],
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     local: req.local,
     canLaunch,
@@ -144,6 +155,20 @@ app.get('/api/events', (req, res) => {
     clearInterval(interval)
   })
 })
+app.get('/api/project-files/:id', downloadFiles)
+app.post(
+  '/api/project-files',
+  express.raw({ type: 'multipart/form-data', limit: '54mb', inflate: false }),
+  async (req, res) => {
+    check(
+      req.device && req.get('origin') === req.protocol + '://' + req.get('host'),
+      'Только с локальной доски.',
+      403,
+    )
+    const value = await importFiles(req)
+    res.json({ value, data: data(req) })
+  },
+)
 app.post('/api/share', async (req, res) => {
   check(req.local, 'Доступно только на компьютере с сервером', 403)
   check(typeof req.body.enable === 'boolean', 'Укажите режим доступа')

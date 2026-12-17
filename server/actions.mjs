@@ -1,6 +1,7 @@
 import { busy, queue, stop } from './runner.mjs'
 import { arrange } from '../src/layout.js'
 import { z } from 'zod'
+import experiments from './experiments.json' with { type: 'json' }
 import { check, commit, db, hash, id, log, project, secret, task, team } from './store.mjs'
 
 const key = z.string().regex(/^[a-f0-9]{16}$/)
@@ -124,6 +125,7 @@ define(
     const leaving = (f) => f.teamId === g.id && f.userId === a.userId
     for (const f of s.pipelines?.filter(leaving) || []) if (f.hook) (s.orphanedHooks ??= []).push(f.hook.id)
     if (s.pipelines) s.pipelines = s.pipelines.filter((f) => !leaving(f))
+    if (s.archives) s.archives = s.archives.filter((a) => !leaving(a))
     unassign(g, a.userId)
     for (const agent of g.agents.filter((i) => i.owner === a.userId)) removeAgent(s, g, agent)
     g.members = g.members.filter((m) => m !== a.userId)
@@ -137,6 +139,67 @@ define('create_project', 'manage', 'Создать проект', { name: label,
   g.projects.push(item)
   record('Создан проект · ' + item.name)
   return item
+})
+define(
+  'import_project',
+  'manage',
+  'Создать проект из проверенного списка до 100 задач. Исполнители не назначаются, запусков нет.',
+  {
+    name: label,
+    tasks: z
+      .array(
+        z.strictObject({
+          title: label,
+          description: z.string().trim().max(2500).optional(),
+          done: z.boolean().optional(),
+        }),
+      )
+      .max(100),
+  },
+  ({ g, actor }, { name, tasks }) => {
+    check(
+      !g.projects.some((p) => p.name.toLowerCase() === name.toLowerCase()),
+      'Проект с этим названием уже есть. Измените название.',
+    )
+    const p = project(name, 'green')
+    const columns = Math.ceil(Math.sqrt(tasks.length))
+    p.tasks = tasks.map((row, i) => {
+      const t = task(row.title, null, (i % columns) * 330, Math.floor(i / columns) * 218, row.description)
+      if (row.done) Object.assign(t, { status: 'done', progress: 100 })
+      return t
+    })
+    g.projects.push(p)
+    log(g, actor, 'Импортирован проект · ' + name, p)
+    return { id: p.id }
+  },
+)
+define('open_experiments', 'web', 'Открыть пример с сохранёнными ответами', {}, ({ s, userId }) => {
+  // A separate team keeps the sample and its blank agent profile out of shared projects.
+  let group = s.teams.find((g) => g.owner === userId && g.projects.some((p) => p.example === 'formats'))
+  if (!group) {
+    group = team(userId, 'Примеры', 'Пять экспериментов')
+    const p = group.projects[0]
+    p.example = 'formats'
+    const agent = { id: id(), owner: userId, name: 'ChatGPT', provider: 'ChatGPT', instructions: '' }
+    group.agents.push(agent)
+    for (const step of experiments) {
+      const deps = step.depends.map((i) => p.tasks[i].id)
+      const t = task(
+        step.title,
+        step === experiments.at(-1) ? userId : agent.id,
+        0,
+        0,
+        step.description,
+        deps,
+      )
+      p.tasks.push({ ...t, status: 'done', progress: 100, result: step.result })
+    }
+    validateGraph(p, group)
+    layout(p)
+    log(group, userId, 'Открыт пример с готовыми ответами', p)
+    s.teams.push(group)
+  }
+  return { teamId: group.id, projectId: group.projects.find((p) => p.example === 'formats').id }
 })
 define(
   'update_project',
@@ -164,6 +227,7 @@ define(
       'Сначала отключите вебхук, расписание и остановите запуски пайплайна.',
     )
     if (s.pipelines) s.pipelines = s.pipelines.filter((f) => f.projectId !== p.id)
+    if (s.archives) s.archives = s.archives.filter((a) => a.projectId !== p.id)
     check(!p.tasks.some(busy), 'Сначала остановите запуски в проекте.')
     check(g.projects.length > 1, 'Единственный проект удалить нельзя')
     g.projects = g.projects.filter((v) => v !== p)
@@ -437,7 +501,7 @@ define('cancel_run', 'web', 'Остановить выполнение', { ...ta
 })
 export function mutate(name, input, auth) {
   const launch = auth.autoRun
-  if (launch || name === 'start_task' || name === 'cancel_run')
+  if (launch || name === 'start_task' || name === 'cancel_run' || name === 'open_experiments')
     check(auth.device && !auth.mcp, 'Доступно только на Mac с запущенным «Потоком».', 403)
   if (launch) check(['create_task', 'update_task', 'split_task'].includes(name), 'Недопустимый тип запуска.')
   check(Object.hasOwn(actions, name), 'Неизвестное действие', 404)
@@ -475,6 +539,11 @@ export function mutate(name, input, auth) {
       check(['cancel_run', 'comment_task'].includes(name), 'Сначала остановите текущий запуск.', 409)
     if (launch && t) check(a.version, 'Нужна актуальная версия задачи.', 409)
     const value = run({ s, g, p, t, actor, agent, userId, admin, record }, a)
+    if (name === 'import_project') {
+      check(a.tasks.length || auth.archiveKey, 'Выберите файлы или задачи для импорта.')
+      if (auth.device && !auth.mcp && auth.archiveKey)
+        (s.archives ??= []).push({ key: auth.archiveKey, teamId: g.id, projectId: value.id, userId })
+    }
     if (launch) {
       if (name === 'split_task') {
         for (const part of value)

@@ -1,9 +1,10 @@
+import { unzipSync, zipSync, strToU8 } from 'fflate'
 import { mockClients } from './clients.mjs'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:net'
@@ -13,7 +14,9 @@ await once(listener, 'listening')
 const port = listener.address().port
 await new Promise((resolve) => listener.close(resolve))
 const url = 'http://127.0.0.1:' + port + '/'
-const server = spawn(process.execPath, ['server/index.mjs'], {
+const app = process.env.TEST_BUNDLE
+const server = spawn(app ? join(app, 'MacOS/node') : process.execPath, ['server/index.mjs'], {
+  cwd: app ? join(app, 'Resources') : process.cwd(),
   env: { ...process.env, ...(await mockClients(dir)), PORT: port, POTOK_DATA: dir },
   stdio: ['ignore', 'pipe', 'inherit'],
 })
@@ -161,6 +164,94 @@ try {
     await see('Тексты для сайта', q)
     await pause(300)
     await shot('mobile', q)
+    const folder = join(dir, 'Лунный проект')
+    await mkdir(folder)
+    await writeFile(
+      join(folder, 'README.md'),
+      '- [ ] Сверить смету\n- [x] Первый макет\n- [ ] Пароль=do-not-share',
+    )
+    await writeFile(join(folder, 'app.ts'), '// TODO: Скрытая задача\nconst secret = "private-contents"')
+    await writeFile(join(folder, '.env'), 'DO_NOT_SEND=123')
+    const imports = []
+    p.on('request', (req) => {
+      if (req.url().endsWith('/api/import_project')) imports.push(req.url())
+      if (req.url().endsWith('/api/project-files') && req.method() === 'POST') imports.push(req.url())
+    })
+    await p.goto(url + '#import')
+    await p.getByText('Выбрать папку', { exact: true }).waitFor()
+    await pause(250)
+    await shot('import')
+    await p.getByLabel('Папка проекта').setInputFiles(folder)
+    await see('Выбрано 3 из 3')
+    await p.getByRole('checkbox', { name: /Скрытая задача/ }).uncheck()
+    await shot('import-preview')
+    assert.equal(imports.length, 0)
+    await button('Импортировать · 2')
+    await p.locator('.react-flow__node').getByText('Сверить смету', { exact: true }).waitFor()
+    assert.equal(imports.length, 1)
+    const state = await (await p.context().request.get(url + 'api/state')).json()
+    const added = state.teams.flatMap((t) => t.projects).find((item) => item.name === 'Лунный проект')
+    assert.deepEqual(
+      added.tasks.map((t) => [t.title, t.status]),
+      [
+        ['Сверить смету', 'todo'],
+        ['Первый макет', 'done'],
+      ],
+    )
+    assert.doesNotMatch(JSON.stringify(state), /private-contents|Скрытая|do-not-share|app\.ts|README/)
+    await p.reload()
+    await button('Файлы проекта')
+    await p.locator('.file-browser').getByText('app.ts', { exact: true }).click()
+    await p.locator('pre').filter({ hasText: 'private-contents' }).waitFor()
+    await pause(300)
+    await shot('source-view')
+    const [download] = await Promise.all([
+      p.waitForEvent('download'),
+      p.getByText('Скачать ZIP', { exact: true }).click(),
+    ])
+    const archive = unzipSync(await readFile(await download.path()))
+    assert.deepEqual(Object.keys(archive).sort(), ['README.md', 'app.ts'])
+    assert.deepEqual(Buffer.from(archive['app.ts']), await readFile(join(folder, 'app.ts')))
+    await title('Закрыть')
+    await button('Импорт проекта')
+    await p.getByLabel('Архив проекта').setInputFiles({
+      name: 'Планета.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(zipSync({ 'project/src/demo.ts': strToU8('export const N=1') })),
+    })
+    await button('Сохранить проект')
+    await p.locator('nav .current').filter({ hasText: 'Планета' }).waitFor()
+    await button('Файлы проекта')
+    await see('demo.ts')
+    await title('Закрыть')
+    await button('Импорт проекта')
+    await p.getByLabel('Файлы задач').setInputFiles({
+      name: 'Tasks.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('title,status\nПрочесть отчёт,todo'),
+    })
+    await button('Импортировать · 1')
+    await p.locator('.react-flow__node').getByText('Прочесть отчёт').waitFor()
+    assert.equal(await p.getByRole('button', { name: 'Файлы проекта' }).count(), 0)
+    await p.goto(url + '#experiments')
+    await button('Открыть схему')
+    await see('Выручка · CSV → JSON')
+    await pause(340)
+    await shot('example')
+    await p.getByText('Выручка · CSV → JSON', { exact: true }).first().click()
+    assert.match(await p.getByPlaceholder('Итог работы или ссылка на материалы').inputValue(), /4080/)
+    await title('Закрыть')
+    await button('Пайплайн')
+    await button('Подготовить запуск')
+    await button('Запустить сейчас')
+    await p.getByLabel('Результат шага').fill('Принято')
+    await button('Завершить шаг')
+    await see('Готово · 6/6')
+    await q.goto(url + '#import')
+    await q.getByText('Выбрать папку', { exact: true }).waitFor()
+    await pause(240)
+    await shot('import-mobile', q)
+    assert.equal(await q.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     assert.deepEqual(errors, [])
     console.log('Two independent browsers: passed')
   } finally {

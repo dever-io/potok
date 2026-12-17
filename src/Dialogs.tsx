@@ -4,6 +4,8 @@ import { Check, ChevronRight, Folder, Link2, Plus, Trash2, UserRoundPlus } from 
 import { Avatar, colors, CopyBox, Empty, Modal, time, useApp, type Project } from './model'
 import { TaskEditor, Split, TaskSearch } from './Tasks'
 import { AgentSettings, McpPanel } from './Agents'
+import { Experiments, ProjectImport } from './ProjectImport'
+import { ProjectFiles } from './ProjectFiles'
 
 function Invite() {
   const { data, project, run, team } = useApp()
@@ -86,7 +88,7 @@ function Invite() {
   )
 }
 function ProjectSettings({ editing }: { editing: boolean }) {
-  const { open, close, project, team, run, choose, me } = useApp()
+  const { data, open, close, project, team, run, choose, me } = useApp()
   const [name, setName] = useState(editing ? project.name : '')
   const [color, pick] = useState<Project['color']>(editing ? project.color : 'blue')
   return (
@@ -127,6 +129,11 @@ function ProjectSettings({ editing }: { editing: boolean }) {
           ))}
         </div>
         <div className="row">
+          {!editing && data.canLaunch && (
+            <button className="secondary" type="button" onClick={() => open('import')}>
+              Импорт
+            </button>
+          )}
           {editing && team.owner === me.id && team.projects.length > 1 && (
             <button
               type="button"
@@ -264,6 +271,12 @@ export default function Dialogs() {
   const task = project.tasks.find((t) => t.id === id)
   const agent = team.agents.find((a) => a.id === id)
   switch (type) {
+    case 'files':
+      return <ProjectFiles key={project.id} />
+    case 'experiments':
+      return <Experiments />
+    case 'import':
+      return <ProjectImport />
     case 'pipeline':
       return <Pipeline key={project.id} />
     case 'new':
