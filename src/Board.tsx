@@ -28,7 +28,6 @@ import {
   Minus,
   MousePointer2,
   Plus,
-  SquarePlus,
   StickyNote,
   Workflow,
   Map as MapIcon,
@@ -212,7 +211,8 @@ function Controls({
   const { open, run, project, fit: reframe, toast, tracking } = useApp()
   const { zoomIn, zoomOut, zoomTo } = useReactFlow()
   const { zoom } = useViewport()
-  const [map, showMap] = useState(true)
+  const [mapChoice, showMap] = useState(() => localStorage.getItem('potok-minimap'))
+  const map = mapChoice === null ? project.tasks.length > 9 : mapChoice === 'on'
   return (
     <>
       <div className="panel zoom">
@@ -243,9 +243,6 @@ function Controls({
             <Hand />
           </button>
           <span className="divider" />
-          <button title="Добавить задачу" onClick={() => open('new')}>
-            <SquarePlus />
-          </button>
           <button title="Добавить заметку" onClick={() => open('note', { position: center() })}>
             <StickyNote />
           </button>
@@ -280,7 +277,12 @@ function Controls({
       <button
         title={map ? 'Скрыть мини-карту' : 'Показать мини-карту'}
         className={'maptoggle panel ' + (map ? 'hideMap' : '')}
-        onClick={() => showMap(!map)}
+        aria-pressed={map}
+        onClick={() => {
+          const choice = map ? 'off' : 'on'
+          localStorage.setItem('potok-minimap', choice)
+          showMap(choice)
+        }}
       >
         <MapIcon size={15} />
       </button>

@@ -1,19 +1,9 @@
 import { unzipSync, zipSync } from 'fflate'
+import { allowedPath } from './fileRules.js'
+export { allowedPath } from './fileRules.js'
 
 const bytesLimit = 50 * 1024 * 1024,
   entriesLimit = 2000
-const skipPart =
-  /^(?:node_modules|vendor|dist|target|build|coverage|Pods|DerivedData|out|venv|env|__pycache__|__MACOSX|secrets?|private|credentials?|keys?|.*\.app|__proto__|constructor|prototype)$/i
-const skipFile =
-  /(?:^|[._-])(?:env|credentials?|secrets?|passwords?|tokens?|id_rsa|id_ed25519|private[_-]?key)(?:[._-]|$)|\.(?:p8|p12|pem|key|pfx|jks|keystore|mobileprovision|sqlitedb|sqlite3?|db|log|dmg|exe|zip|tar|tgz|gz|7z|rar|potok)$/i
-export function allowedPath(path) {
-  if (!path || path.length > 600 || /[\\:\x00-\x1f\x7f]/.test(path)) return false
-  const parts = path.split('/')
-  return (
-    !parts.some((part) => !part || part.startsWith('.') || skipPart.test(part) || /[. ]$/.test(part)) &&
-    !skipFile.test(parts.at(-1))
-  )
-}
 
 function withinLimits(count, bytes) {
   if (count > entriesLimit || bytes > bytesLimit)
@@ -89,7 +79,6 @@ export async function projectCopy(files) {
   } else {
     for (const file of files) add(file.webkitRelativePath.split('/').slice(1).join('/'), file)
   }
-  if (!entries.length) throw Error('В проекте нет подходящих файлов. Выберите папку с исходниками или ZIP.')
   entries.sort((a, b) => a.path.localeCompare(b.path))
   return { entries, name: name.slice(0, 90), skipped }
 }

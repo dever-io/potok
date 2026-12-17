@@ -64,6 +64,7 @@ export type Team = {
 export type RunSummary = {
   id: string
   name: string
+  reserved?: boolean
   mode: 'guest' | 'returned' | 'local' | 'daily' | 'remote' | 'peer'
   sync?: 'waiting' | 'opened' | 'connected' | 'offline' | 'closed' | 'expired' | 'received' | 'blocked'
   created: number
@@ -77,6 +78,20 @@ export type Run = RunSummary & { tasks: Task[]; agents: Agent[]; url?: string }
 export type PipelineState = {
   projectId: string
   hook?: string
+  reserve?: {
+    side: 'owner' | 'friend'
+    name: string
+    count: number
+    approved: boolean
+    using?: boolean
+    provider?: Provider
+    choices: Provider[]
+    inviteUntil: number
+    expires: number
+    notice?: string
+    at: string
+    zone: string
+  }
   grants: { id: string; until: number; name: string }[]
   runs: RunSummary[]
   schedule?: { at: string; auto: boolean; enabled: boolean; notice?: string }
@@ -107,6 +122,8 @@ export type Screen =
   | 'addProject'
   | 'import'
   | 'experiments'
+  | 'results'
+  | 'plan'
   | 'files'
   | 'agent'
   | 'mcp'
@@ -150,8 +167,13 @@ export const time = (at: number) =>
 export const isAgent = (a?: Person | Agent): a is Agent => !!a && 'provider' in a
 export const isBlocked = (t: Task, p: Project) =>
   t.depends.some((id) => p.tasks.find((i) => i.id === id)?.status !== 'done')
-export async function request(route: string, body?: object) {
-  if (route === 'import_project' && body && 'archive' in body && body.archive instanceof Blob) {
+export async function request(route: string, body?: object, signal?: AbortSignal) {
+  if (
+    (route === 'import_project' || route === 'apply_plan') &&
+    body &&
+    'archive' in body &&
+    body.archive instanceof Blob
+  ) {
     const { archive, ...input } = body
     const form = new FormData()
     form.append('project', JSON.stringify(input))
@@ -164,7 +186,12 @@ export async function request(route: string, body?: object) {
     body instanceof FormData
       ? { method: 'POST', body }
       : body
-        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal,
+          }
         : {},
   )
   const json = await r.json()

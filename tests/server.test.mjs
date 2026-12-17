@@ -133,6 +133,26 @@ test('local workspace, collaboration and authenticated MCP', async (t) => {
     assert.equal(p.tasks.length, 5)
     assert.equal(p.tasks[2].depends.length, 2)
   })
+  await t.test(
+    'only a management key can apply a reviewed task graph, without launching a client',
+    async () => {
+      assert.ok(!runner.names.includes('apply_plan'))
+      assert.ok(admin.names.includes('apply_plan'))
+      assert.ok(!admin.names.includes('plan'))
+      const step = {
+        title: 'Проверить требования',
+        description: 'Проверить',
+        assignee: agent.id,
+        depends: [],
+      }
+      const next = { ...step, title: 'Принять', assignee: null, depends: [1] }
+      const saved = await admin.call('apply_plan', { name: 'Новый проект', plan: [step, next] })
+      const result = await admin.call('get_project', { projectId: saved.id })
+      assert.equal(result.tasks.length, 2)
+      assert.deepEqual(result.tasks[1].depends, [result.tasks[0].id])
+      assert.ok(result.tasks.every((t) => t.status === 'todo' && !t.execution))
+    },
+  )
   await t.test('tokens are hashed at rest, revocable and isolated', async () => {
     const disk = await readFile(join(dir, 'workspace.json'), 'utf8')
     assert.ok(!disk.includes(k.token) && !disk.includes(manager.token))

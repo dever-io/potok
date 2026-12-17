@@ -1,6 +1,6 @@
 {
   "name": "potok-workspace",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -14,6 +14,7 @@
     "test:ui": "node tests/ui.mjs",
     "build:mac": "sh macos/build.sh",
     "build:release": "npm run build && npm run build:mac && sh macos/release.sh",
+    "test:reserve": "node tests/reserve-ui.mjs",
     "test:transfer": "node tests/transfer.mjs",
     "test:release": "sh tests/release.sh"
   },

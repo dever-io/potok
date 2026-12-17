@@ -1,4 +1,5 @@
 import { unzipSync, zipSync, strToU8 } from 'fflate'
+import { checkPlanner } from './planner-ui.mjs'
 import { mockClients } from './clients.mjs'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
@@ -46,6 +47,21 @@ try {
     await see('Тексты для сайта')
     await pause(300)
     await shot('laptop')
+    await title('Показать мини-карту')
+    await p.locator('.mapbox').waitFor()
+    await title('Скрыть мини-карту')
+    await button('Настройки')
+    await button('MCP-сервер')
+    await see('MCP-сервер')
+    await title('Закрыть')
+    await button('Orbit Studio')
+    await button('Активность')
+    await see('Активность команды')
+    await title('Закрыть')
+    await button('Orbit Studio')
+    await button('Участники команды')
+    await see('Команда')
+    await title('Закрыть')
     const center = async (l) => {
       const box = await l.boundingBox()
       return [box.x + box.width / 2, box.y + box.height / 2]
@@ -252,6 +268,8 @@ try {
     await pause(240)
     await shot('import-mobile', q)
     assert.equal(await q.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    await q.setViewportSize({ width: 1366, height: 768 })
+    await checkPlanner(q, dir, url, shot)
     assert.deepEqual(errors, [])
     console.log('Two independent browsers: passed')
   } finally {

@@ -1,5 +1,15 @@
-import { useRef, useState } from 'react'
-import { Check, ChevronRight, FileText, FolderOpen, FileArchive, Workflow } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import {
+  Check,
+  ChevronRight,
+  FileText,
+  FolderOpen,
+  FileArchive,
+  Workflow,
+  PenLine,
+  ScanText,
+} from 'lucide-react'
+import { Planner } from './Planner'
 import { Modal, useApp } from './model'
 import { pack, projectCopy } from './archive'
 import { fileSize } from './ProjectFiles'
@@ -55,6 +65,8 @@ export function ProjectImport() {
   const zip = useRef<HTMLInputElement>(null)
   const [copy, setCopy] = useState<Awaited<ReturnType<typeof projectCopy>>>()
   const [keep, setKeep] = useState(new Set<string>())
+  const [planning, setPlanning] = useState<'analyze' | 'prompt'>()
+  const kept = useMemo(() => copy?.entries.filter((e) => keep.has(e.path)), [copy, keep])
   const folder = useRef<HTMLInputElement>(null)
   const files = useRef<HTMLInputElement>(null)
   const [preview, setPreview] = useState<Scan>()
@@ -63,7 +75,10 @@ export function ProjectImport() {
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
   async function read(input: HTMLInputElement) {
-    if (!input.files?.length) return
+    if (!input.files?.length) {
+      if (input === folder.current) setPlanning('prompt')
+      return
+    }
     const list = Array.from(input.files)
     input.value = ''
     wait(true)
@@ -95,7 +110,7 @@ export function ProjectImport() {
       const tasks = preview.items
         .filter((_, i) => selected.has(i))
         .map(({ title, description, done }) => ({ title, description, done }))
-      const archive = copy && keep.size ? await pack(copy.entries.filter((e) => keep.has(e.path))) : undefined
+      const archive = kept?.length ? await pack(kept) : undefined
       const created = await run('import_project', { name, tasks, archive })
       choose(team.id, created.id)
     } catch (e) {
@@ -103,6 +118,15 @@ export function ProjectImport() {
       wait(false)
     }
   }
+  if (planning)
+    return (
+      <Planner
+        initial={planning}
+        initialName={preview ? name : ''}
+        entries={preview ? kept : undefined}
+        back={() => setPlanning(undefined)}
+      />
+    )
   return (
     <Modal title="Импорт проекта">
       <div className="stack project-import">
@@ -176,24 +200,32 @@ export function ProjectImport() {
             </div>
             {busy && <span role="status">Ищем задачи на этом Mac…</span>}
             <p>
-              До сохранения всё читается в браузере. Личная копия файлов останется на этом Mac. Команда увидит
-              выбранные задачи. До 2 000 файлов и 50 МБ.
+              Поиск задач идёт в браузере. Личная копия файлов останется на этом Mac. Команда увидит выбранные
+              задачи. До 2 000 файлов и 50 МБ.
             </p>
+            <button className="flow-row" disabled={busy} onClick={() => setPlanning('prompt')}>
+              <PenLine />
+              <span className="spacer">
+                <strong>Начать с идеи</strong>
+                <small>Если папка пустая, опишите проект одним запросом</small>
+              </span>
+              <ChevronRight />
+            </button>
             <details>
-              <summary>Форматы задач</summary>
+              <summary>Форматы и примеры</summary>
               <p>
                 В Markdown или TXT используйте строки «- [ ] Задача» и «- [x] Готово». В CSV укажите заголовки
                 title, description, status. В JSON подойдёт массив строк или объектов с полем title.
               </p>
+              <button className="flow-row" disabled={busy} onClick={() => open('experiments')}>
+                <Workflow />
+                <span className="spacer">
+                  <strong>Пять экспериментов</strong>
+                  <small>Посмотреть готовый пример без расходов</small>
+                </span>
+                <ChevronRight />
+              </button>
             </details>
-            <button className="flow-row" disabled={busy} onClick={() => open('experiments')}>
-              <Workflow />
-              <span className="spacer">
-                <strong>Пять экспериментов</strong>
-                <small>Посмотреть готовый пример без расходов</small>
-              </span>
-              <ChevronRight />
-            </button>
           </>
         ) : (
           <>
@@ -314,13 +346,41 @@ export function ProjectImport() {
                 </div>
               </>
             ) : (
-              <div className="info">
-                <strong>Задачи не найдены</strong>
+              <div className="stack compact">
+                <h3>Задачи не найдены</h3>
                 <p>
-                  {copy
-                    ? 'Можно сохранить файлы и добавить задачи на доске позже.'
-                    : 'Выберите другой список задач.'}
+                  {kept?.length
+                    ? 'Составьте план с ИИ или сохраните проект без задач.'
+                    : 'Опишите цель, чтобы получить два варианта плана.'}
                 </p>
+                {copy && (
+                  <button
+                    className="flow-row import-choice"
+                    disabled={busy || !kept?.length}
+                    onClick={() => setPlanning('analyze')}
+                  >
+                    <ScanText />
+                    <span className="spacer">
+                      <strong>Проанализировать проект</strong>
+                      <small>
+                        {kept?.length ? 'Выберите фрагменты файлов для анализа' : 'Нет файлов для анализа'}
+                      </small>
+                    </span>
+                    <ChevronRight />
+                  </button>
+                )}
+                <button
+                  className="flow-row import-choice"
+                  disabled={busy}
+                  onClick={() => setPlanning('prompt')}
+                >
+                  <PenLine />
+                  <span className="spacer">
+                    <strong>Написать свой промпт</strong>
+                    <small>Два варианта плана по вашей цели, без отправки файлов</small>
+                  </span>
+                  <ChevronRight />
+                </button>
               </div>
             )}
             <p>

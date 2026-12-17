@@ -123,7 +123,9 @@ define(
       'Нельзя удалить владельца или неизвестного участника',
     )
     const leaving = (f) => f.teamId === g.id && f.userId === a.userId
-    for (const f of s.pipelines?.filter(leaving) || []) if (f.hook) (s.orphanedHooks ??= []).push(f.hook.id)
+    for (const f of s.pipelines?.filter(leaving) || []) {
+      for (const item of [f.hook, f.reserve]) if (item) (s.orphanedHooks ??= []).push(item.id)
+    }
     if (s.pipelines) s.pipelines = s.pipelines.filter((f) => !leaving(f))
     if (s.archives) s.archives = s.archives.filter((a) => !leaving(a))
     unassign(g, a.userId)
@@ -170,6 +172,63 @@ define(
     })
     g.projects.push(p)
     log(g, actor, 'Импортирован проект · ' + name, p)
+    return { id: p.id }
+  },
+)
+define(
+  'apply_plan',
+  'manage',
+  'Добавить проверенный план в projectId или новый проект name. depends — номера более ранних шагов с 1. Без автоматического запуска.',
+  {
+    name: label.optional(),
+    projectId: key.optional(),
+    plan: z
+      .array(
+        z.strictObject({
+          title: label,
+          description: z.string().trim().max(1500),
+          assignee: key.nullable(),
+          depends: z.array(z.int().positive()).max(19),
+        }),
+      )
+      .min(1)
+      .max(20),
+  },
+  ({ g, p, actor }, { name, plan }) => {
+    check(Boolean(p) !== Boolean(name), 'Выберите проект или задайте название нового.')
+    if (!p) {
+      check(
+        !g.projects.some((i) => i.name.toLowerCase() === name.toLowerCase()),
+        'Такой проект уже есть. Измените название.',
+      )
+      p = project(name, 'purple')
+      g.projects.push(p)
+    }
+    const tasks = []
+    for (const step of plan) {
+      check(
+        step.depends.every((n) => n <= tasks.length) && new Set(step.depends).size === step.depends.length,
+        'Проверьте порядок и связи задач.',
+      )
+      tasks.push(
+        task(
+          step.title,
+          step.assignee,
+          0,
+          0,
+          step.description,
+          step.depends.map((n) => tasks[n - 1].id),
+        ),
+      )
+    }
+    validateGraph({ tasks }, g)
+    layout({ tasks })
+    const offset = [...p.tasks, ...p.notes].reduce((y, item) => Math.max(y, item.y + 290), 0)
+    for (const t of tasks) {
+      t.y += offset
+      p.tasks.push(t)
+    }
+    log(g, actor, 'Добавлен план · ' + tasks.length + ' задач', p)
     return { id: p.id }
   },
 )
@@ -222,9 +281,12 @@ define(
     check(
       !flows.some(
         (f) =>
-          f.hook || f.schedule?.enabled || f.runs.some((r) => r.tasks.some(busy) || r.delivery === 'sending'),
+          f.hook ||
+          f.reserve ||
+          f.schedule?.enabled ||
+          f.runs.some((r) => r.tasks.some(busy) || r.delivery === 'sending'),
       ),
-      'Сначала отключите вебхук, расписание и остановите запуски пайплайна.',
+      'Сначала отключите резерв, вебхук, расписание и остановите запуски пайплайна.',
     )
     if (s.pipelines) s.pipelines = s.pipelines.filter((f) => f.projectId !== p.id)
     if (s.archives) s.archives = s.archives.filter((a) => a.projectId !== p.id)
@@ -539,8 +601,8 @@ export function mutate(name, input, auth) {
       check(['cancel_run', 'comment_task'].includes(name), 'Сначала остановите текущий запуск.', 409)
     if (launch && t) check(a.version, 'Нужна актуальная версия задачи.', 409)
     const value = run({ s, g, p, t, actor, agent, userId, admin, record }, a)
-    if (name === 'import_project') {
-      check(a.tasks.length || auth.archiveKey, 'Выберите файлы или задачи для импорта.')
+    if (name === 'import_project' || (name === 'apply_plan' && !p)) {
+      check(a.plan?.length || a.tasks?.length || auth.archiveKey, 'Выберите файлы или задачи для импорта.')
       if (auth.device && !auth.mcp && auth.archiveKey)
         (s.archives ??= []).push({ key: auth.archiveKey, teamId: g.id, projectId: value.id, userId })
     }

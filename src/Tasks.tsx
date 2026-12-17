@@ -28,7 +28,7 @@ import {
   type Status,
 } from './model'
 
-function Assignee({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function Assignee({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const { team, who } = useApp()
   return (
     <span className="withavatar">
@@ -208,6 +208,16 @@ export function TaskEditor() {
               }}
             />
           </label>
+          <label>
+            Описание
+            <textarea
+              value={description}
+              rows={3}
+              maxLength={12000}
+              placeholder="Контекст, требования и ожидаемый результат"
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </label>
           <div className="fields">
             <label>
               Исполнитель
@@ -262,54 +272,47 @@ export function TaskEditor() {
               />
             </label>
           )}
-          <label>
-            Описание
-            <textarea
-              value={description}
-              rows={3}
-              maxLength={12000}
-              placeholder="Контекст, требования и ожидаемый результат"
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </label>
           {project.tasks.some((i) => i !== t) && (
-            <div className="stack compact">
-              <label>
-                Предыдущие задачи
-                <select value="" onChange={(e) => setDeps([...depends, e.target.value])}>
-                  <option value="" disabled>
-                    Добавить зависимость
-                  </option>
-                  {project.tasks
-                    .filter((i) => i !== t && !depends.includes(i.id))
-                    .map((d) => (
-                      <option value={d.id} key={d.id}>
-                        {d.title}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {depends.map((id) => (
-                <div className="inline chip" key={id}>
-                  {project.tasks.find((i) => i.id === id)?.status === 'done' ? (
-                    <Check size={16} />
-                  ) : (
-                    <LockKeyhole size={15} />
-                  )}
-                  <span className="truncate">{project.tasks.find((i) => i.id === id)?.title}</span>
-                  <button
-                    className="icon"
-                    title="Убрать зависимость"
-                    onClick={() => setDeps(depends.filter((i) => i !== id))}
-                  >
-                    <X />
-                  </button>
-                </div>
-              ))}
-              {blocked && (
-                <small className="muted">Работу можно начать, когда предыдущие задачи будут готовы.</small>
-              )}
-            </div>
+            <details className="flow-more" open={depends.length > 0}>
+              <summary>Зависимости{depends.length > 0 ? ' · ' + depends.length : ''}</summary>
+              <div className="stack compact">
+                <label>
+                  Предыдущие задачи
+                  <select value="" onChange={(e) => setDeps([...depends, e.target.value])}>
+                    <option value="" disabled>
+                      Добавить зависимость
+                    </option>
+                    {project.tasks
+                      .filter((i) => i !== t && !depends.includes(i.id))
+                      .map((d) => (
+                        <option value={d.id} key={d.id}>
+                          {d.title}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {depends.map((id) => (
+                  <div className="inline chip" key={id}>
+                    {project.tasks.find((i) => i.id === id)?.status === 'done' ? (
+                      <Check size={16} />
+                    ) : (
+                      <LockKeyhole size={15} />
+                    )}
+                    <span className="truncate">{project.tasks.find((i) => i.id === id)?.title}</span>
+                    <button
+                      className="icon"
+                      title="Убрать зависимость"
+                      onClick={() => setDeps(depends.filter((i) => i !== id))}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                ))}
+                {blocked && (
+                  <small className="muted">Работу можно начать, когда предыдущие задачи будут готовы.</small>
+                )}
+              </div>
+            </details>
           )}
           {t && !active && t.execution?.state !== 'success' && (t.status !== 'todo' || t.result) && (
             <label>

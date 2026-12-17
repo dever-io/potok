@@ -81,6 +81,7 @@ try {
   await a.p.getByText('receiver.test', { exact: true }).waitFor()
   await a.click('Передача')
   await a.shot('sharing')
+  await a.p.getByText('Обмен файлами .potok', { exact: true }).click()
   await a.click('Подготовить копию')
   await a.shot('checking')
   const file = await a.download('Скачать копию', 'request')

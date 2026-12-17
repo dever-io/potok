@@ -13,6 +13,7 @@ import {
   KeyRound,
   Link2,
   Radio,
+  ShieldCheck,
   LoaderCircle,
   LockKeyhole,
   Play,
@@ -36,6 +37,7 @@ import {
   type Agent,
 } from './model'
 import { ClientInfo, useClient, LiveTime } from './Launch'
+import { Downloads } from './Results'
 import { liveLabel } from './LiveBoard'
 import { arrange } from './layout.js'
 
@@ -47,6 +49,7 @@ type Step = {
 }
 type Preview = {
   plan: { name: string; steps: Step[] }
+  reserve?: { choices: Provider[]; at: string; zone: string; expires: number }
   joinId?: string
   sourceId?: string
   manualCount?: number
@@ -58,7 +61,15 @@ type Preview = {
   file?: unknown
 }
 
-type Intent = 'live-create' | 'live-start' | 'start' | 'export' | 'schedule' | 'import'
+type Intent =
+  | 'live-reserve'
+  | 'live-reserve-approve'
+  | 'live-create'
+  | 'live-start'
+  | 'start'
+  | 'export'
+  | 'schedule'
+  | 'import'
 const modes = {
   remote: 'На Mac друга',
   peer: 'По ссылке',
@@ -79,10 +90,9 @@ const states = {
 const tabs = [
   ['home', 'Запуск', Workflow],
   ['exchange', 'Передача', Share2],
-  ['hook', 'Вебхук', KeyRound],
   ['history', 'История', History],
 ] as const
-type Tab = (typeof tabs)[number][0]
+type Tab = (typeof tabs)[number][0] | 'hook'
 const active = (r: RunSummary) => !['done', 'stopped'].includes(r.state)
 function save(data: unknown, name: string) {
   const uri = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/octet-stream' }))
@@ -275,6 +285,9 @@ function RunDetail({
   const live = r.mode === 'peer' || r.mode === 'remote'
   const [chosen, pick] = useState(dialog?.id === r.id ? dialog.source || '' : '')
   const [answer, write] = useState('')
+  // The action and the refreshed run arrive separately. Never let the previous
+  // step take the next answer in between those two responses.
+  const [submitted, markSubmitted] = useState('')
   const [confirm, set] = useState('')
   const manual = (t: Task) =>
     r.mode !== 'remote' &&
@@ -302,6 +315,7 @@ function RunDetail({
         <div className="spacer">
           <h3>{r.name}</h3>
           <small>
+            {r.reserved ? 'Резерв · ' : ''}
             {modes[r.mode]} · {time(r.created)}
           </small>
         </div>
@@ -309,6 +323,7 @@ function RunDetail({
           {states[r.state]} · {r.done}/{r.total}
         </b>
       </div>
+      {!active(r) && <Downloads runId={r.id} />}
       {live && (
         <div className="live-box stack compact">
           <div className="row">
@@ -367,7 +382,7 @@ function RunDetail({
           <>
             <p className="warning">{job.stage}</p>
             {r.mode !== 'remote' && agent && <FailedClient key={agent.provider} provider={agent.provider} />}
-            {r.mode !== 'remote' && (
+            {r.mode !== 'remote' && !r.reserved && (
               <button className="secondary" onClick={() => act('retry', { ...action, taskId: item.id })}>
                 Повторить шаг
               </button>
@@ -380,7 +395,7 @@ function RunDetail({
             )}
           </>
         )}
-        {active(r) && manual(item) && (
+        {active(r) && manual(item) && submitted !== item.id && (
           <>
             {item.depends.map((id) => {
               const t = r.tasks.find((t) => t.id === id)!
@@ -404,7 +419,15 @@ function RunDetail({
             <button
               className="primary"
               disabled={!answer.trim()}
-              onClick={() => act('manual', { ...action, taskId: item.id, result: answer }, () => select(''))}
+              onClick={async () => {
+                markSubmitted(item.id)
+                let accepted = false
+                await act('manual', { ...action, taskId: item.id, result: answer }, () => {
+                  accepted = true
+                  select('')
+                })
+                if (!accepted) markSubmitted('')
+              }}
             >
               <Check />
               Завершить шаг
@@ -455,6 +478,11 @@ function RunDetail({
         ) : (
           <p>Для отправки в сервис настройте вебхук в этом проекте.</p>
         ))}
+      {confirm === 'remove' && (
+        <small className="warning">
+          Вместе с запуском удалятся его архивы. Скачайте нужные версии до удаления.
+        </small>
+      )}
       <div className="row">
         <button className="secondary" onClick={back}>
           <ArrowLeft />К истории
@@ -463,7 +491,7 @@ function RunDetail({
         {active(r) ? (
           <button className="danger" onClick={() => act('stop', action)}>
             <CircleStop />
-            {r.mode === 'remote' ? 'Отозвать ссылку' : 'Остановить'}
+            {r.mode === 'remote' && !r.reserved ? 'Отозвать ссылку' : 'Остановить'}
           </button>
         ) : (
           <button
@@ -488,13 +516,18 @@ function RunDetail({
 }
 
 export default function Pipeline() {
-  const { data, project, team, me, run, toast, dialog, watch } = useApp()
+  const { data, project, team, me, run, toast, dialog, watch, open } = useApp()
   const personalAgents = team.agents.filter((a) => a.owner === me.id)
   const deep = dialog?.action === 'link'
   const [paste, setPaste] = useState('')
   const [loading, setLoading] = useState(false)
   const flow = data.pipelines.find((f) => f.projectId === project.id)
-  const { runs = [], grants = [], schedule, hook } = flow || {}
+  const [days, setDays] = useState(7)
+  const [choices, setChoices] = useState<Provider[]>([])
+  const [provider, setProvider] = useState<Provider>('Claude')
+  const [approved, approve] = useState(false)
+  const [invite, setInvite] = useState('')
+  const { runs = [], grants = [], schedule, hook, reserve } = flow || {}
   const current = runs.find(active)
   const [tab, show] = useState<Tab>(deep ? 'exchange' : dialog?.id || current ? 'history' : 'home')
   const [busy, wait] = useState(false)
@@ -553,7 +586,9 @@ export default function Pipeline() {
     setLoading(true)
     await act('live-preview', { code }, (v) => {
       go('exchange')
-      setIntent('live-start')
+      setIntent(v.reserve ? 'live-reserve-approve' : 'live-start')
+      if (v.reserve) setProvider(v.reserve.choices[0])
+      approve(false)
       view(v)
       setPaste('')
     })
@@ -566,7 +601,8 @@ export default function Pipeline() {
     void act('preview', { file, sourceId, manualAgentId }, (v) => {
       if (sourceId) go('exchange')
       setIntent(intent)
-      allow(intent === 'live-create')
+      allow(intent === 'live-create' || intent === 'live-reserve')
+      if (intent === 'live-reserve') setChoices([])
       view({ ...v, file })
     })
   }
@@ -579,9 +615,25 @@ export default function Pipeline() {
     const { digest, file, sourceId, joinId, manualAgentId } = preview
     void act(
       intent,
-      { digest, file, sourceId, joinId, manualAgentId, schedule: { at, auto }, host: hook },
+      {
+        digest,
+        file,
+        sourceId,
+        joinId,
+        manualAgentId,
+        schedule: { at, auto },
+        host: hook,
+        days,
+        choices,
+        provider,
+        approved,
+      },
       (value) => {
-        if (intent === 'export') {
+        if (intent === 'live-reserve' || intent === 'live-reserve-approve') {
+          go('home')
+          setInvite(value?.url || '')
+          toast(intent === 'live-reserve' ? 'Ссылка готова' : 'Разрешение сохранено на этом Mac')
+        } else if (intent === 'export') {
           save(value, preview.plan.name + ' · запуск')
           go('exchange')
           toast('Копия создана на 24 часа')
@@ -601,6 +653,7 @@ export default function Pipeline() {
         <span className="spacer">
           <strong className="truncate">{r.name}</strong>
           <small>
+            {r.reserved ? 'Резерв · ' : ''}
             {modes[r.mode]} · {time(r.created)}
           </small>
         </span>
@@ -613,8 +666,13 @@ export default function Pipeline() {
   }
   const importing = !!preview?.file
   const returned = !!preview?.results
-  const launch = intent !== 'live-create' && intent !== 'export' && !returned
+  const pairing = intent === 'live-reserve'
+  const accepting = intent === 'live-reserve-approve'
+  const manualOnly = preview?.plan.steps.some((s) => !s.agent)
+  const launch = !pairing && intent !== 'live-create' && intent !== 'export' && !returned
   const commands = {
+    'live-reserve': 'Создать приглашение',
+    'live-reserve-approve': 'Разрешить резерв',
     'live-create': 'Создать ссылку',
     'live-start': 'Запустить',
     start: 'Запустить сейчас',
@@ -730,7 +788,107 @@ export default function Pipeline() {
                     '.'}
               </div>
             )}
-            <CheckPlan preview={preview} launch={launch} onReady={allow} />
+            {pairing && (
+              <div className="stack compact">
+                <h3>Резервный исполнитель</h3>
+                <p>
+                  При исчерпании лимита другой сервис на Mac друга выполнит всю схему с начала. Дальше запуск
+                  у друга ежедневно в {schedule?.at} до конца срока или отзыва. Если исчерпан лимит самого
+                  резервного сервиса, расписание остановится.
+                </p>
+                {manualOnly ? (
+                  <p className="warning">Назначьте агентов на все шаги и обновите расписание.</p>
+                ) : (
+                  <>
+                    <label>
+                      Срок разрешения
+                      <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+                        <option value={1}>24 часа</option>
+                        <option value={7}>7 дней</option>
+                        <option value={30}>30 дней</option>
+                      </select>
+                    </label>
+                    <strong>Куда можно передать задания</strong>
+                    <small>Отметьте допустимые сервисы. Друг выберет один для всех шагов.</small>
+                    {(Object.keys(models) as Provider[])
+                      .filter((p) => preview.plan.steps.some((s) => s.agent?.provider !== p))
+                      .map((p) => (
+                        <label key={p} className="run-option">
+                          <input
+                            type="checkbox"
+                            checked={choices.includes(p)}
+                            onChange={(e) =>
+                              setChoices(e.target.checked ? [...choices, p] : choices.filter((c) => c !== p))
+                            }
+                          />
+                          <img src={models[p]} width={17} height={17} />
+                          {p}
+                        </label>
+                      ))}
+                  </>
+                )}
+                <div className="info">
+                  Проверьте названия, описания и инструкции на секреты. По ссылке их увидит любой получатель
+                  до подключения первого Mac. Ссылка на подключение действует 2 часа. Связь через публичный
+                  сервер EMQX. Вебхук остаётся у вас.
+                </div>
+              </div>
+            )}
+            {accepting && preview.reserve && (
+              <div className="stack compact">
+                <h3>Стать резервным исполнителем</h3>
+                <div className="info">
+                  После исчерпания лимита у владельца ваш Mac будет выполнять эту схему до{' '}
+                  {time(preview.reserve.expires)}. До одного запуска в день, по расписанию владельца в{' '}
+                  {preview.reserve.at} ({preview.reserve.zone}). Первый запуск возможен сразу при исчерпании
+                  лимита. Все ответы автоматически вернутся владельцу.
+                </div>
+                <label>
+                  Мой клиент для всех шагов
+                  <select
+                    value={provider}
+                    onChange={(e) => {
+                      setProvider(e.target.value as Provider)
+                      approve(false)
+                      allow(false)
+                    }}
+                  >
+                    {preview.reserve.choices.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </label>
+                <p>
+                  Разрешение относится только к этим заданиям. Оставляйте «Поток» открытым. Отозвать
+                  разрешение можно в этом проекте в разделе «Пайплайн».
+                </p>
+              </div>
+            )}
+            <CheckPlan
+              key={accepting ? provider : intent}
+              preview={
+                accepting
+                  ? {
+                      ...preview,
+                      plan: {
+                        ...preview.plan,
+                        steps: preview.plan.steps.map((s) => ({
+                          ...s,
+                          agent: s.agent ? { ...s.agent, provider, name: provider } : null,
+                        })),
+                      },
+                    }
+                  : preview
+              }
+              launch={launch}
+              onReady={allow}
+            />
+            {accepting && (
+              <label className="run-option">
+                <input type="checkbox" checked={approved} onChange={(e) => approve(e.target.checked)} />
+                Разрешаю автоматические запуски через мою подписку {provider} и передачу ответов владельцу
+              </label>
+            )}
             {intent === 'schedule' && (
               <>
                 <label>
@@ -762,7 +920,12 @@ export default function Pipeline() {
               <div className="spacer" />
               <button
                 className="primary"
-                disabled={!ready || (intent === 'schedule' && !at)}
+                disabled={
+                  !ready ||
+                  (intent === 'schedule' && !at) ||
+                  (pairing && (!choices.length || manualOnly)) ||
+                  (accepting && !approved)
+                }
                 onClick={submit}
               >
                 {commands[intent]}
@@ -777,10 +940,7 @@ export default function Pipeline() {
               </div>
               <div className="stack compact">
                 <h3>{project.name}</h3>
-                <p>
-                  Каждый запуск начинает все шаги с нуля. Исходная доска сохранится. Ход работы виден на
-                  отдельной схеме.
-                </p>
+                <p>Все шаги начнутся заново на отдельной схеме. Доска останется без изменений.</p>
                 {current ? (
                   row(current)
                 ) : (
@@ -802,13 +962,17 @@ export default function Pipeline() {
                   <strong>{schedule?.enabled ? 'Ежедневно в ' + schedule.at : 'Ежедневный запуск'}</strong>
                   <small>
                     {data.timeZone}
-                    {schedule?.enabled && schedule.auto ? ' · с вебхуком' : ''}
+                    {schedule?.enabled
+                      ? schedule.auto
+                        ? ' · с вебхуком'
+                        : ''
+                      : ' · Можно подключить резерв'}
                   </small>
                 </div>
                 <button
                   className="secondary"
                   onClick={() => inspect('schedule')}
-                  disabled={!project.tasks.length}
+                  disabled={!project.tasks.length || reserve?.side === 'owner'}
                 >
                   {schedule?.enabled ? 'Изменить' : 'Настроить'}
                 </button>
@@ -820,13 +984,97 @@ export default function Pipeline() {
                 </button>
               )}
             </div>
-            <button className="flow-row" onClick={() => go('exchange')}>
-              <Share2 size={19} />
-              <span className="spacer">
-                <strong>Передать другу</strong>
-                <small>Одна ссылка и совместный просмотр прогресса</small>
+            {(reserve || schedule?.enabled) && (
+              <div className="stack compact reserve-box">
+                <div className="row">
+                  <ShieldCheck size={20} />
+                  <strong className="spacer">Резервный исполнитель</strong>
+                  {reserve && (
+                    <b className={'reserve-state' + (reserve.notice || !reserve.approved ? ' pending' : '')}>
+                      {reserve.notice
+                        ? 'Нет связи'
+                        : !reserve.approved
+                          ? 'Ожидание'
+                          : reserve.using
+                            ? 'В работе'
+                            : 'Подключён'}
+                    </b>
+                  )}
+                </div>
+                {reserve ? (
+                  <>
+                    <p>
+                      {reserve.side === 'owner'
+                        ? reserve.approved
+                          ? 'На Mac друга'
+                          : 'Передайте ссылку лично'
+                        : 'На моём Mac'}{' '}
+                      · {reserve.name} · Шагов {reserve.count} ·{' '}
+                      {reserve.provider || reserve.choices.join(' / ')}
+                    </p>
+                    <small>
+                      Ежедневно в {reserve.at} ({reserve.zone}) · до {time(reserve.expires)}. Вебхук для
+                      ответов друга требует подтверждения владельца.
+                    </small>
+                    {reserve.notice && <p className="warning">{reserve.notice}</p>}
+                    {reserve.side === 'owner' && !reserve.approved && (
+                      <>
+                        {invite ? (
+                          <CopyBox value={invite} label="Скопировать приглашение" />
+                        ) : (
+                          <button
+                            className="secondary"
+                            onClick={() => act('live-reserve-link', {}, (v) => setInvite(v.url))}
+                          >
+                            Показать приглашение
+                          </button>
+                        )}
+                        <small>
+                          Подключиться можно до {time(reserve.inviteUntil)}. Нужна обновлённая версия «Потока»
+                          на обоих Mac.
+                        </small>
+                      </>
+                    )}
+                    {reserve.side === 'owner' && reserve.using && !current && (
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          act('live-reserve-local', {}, () =>
+                            toast('Следующий запуск на вашем Mac. Разрешение друга сохранено.'),
+                          )
+                        }
+                      >
+                        Вернуть на мой Mac
+                      </button>
+                    )}
+                    <button
+                      className="secondary"
+                      onClick={() =>
+                        act('live-reserve-revoke', {}, () => {
+                          setInvite('')
+                          toast('Резерв отключён')
+                        })
+                      }
+                    >
+                      {reserve.side === 'friend' ? 'Отозвать разрешение' : 'Отключить резерв'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p>Если лимит исчерпан, друг сможет принять ежедневные запуски через другой сервис.</p>
+                    <button className="secondary" onClick={() => inspect('live-reserve')}>
+                      Подключить резерв
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            <button className="flow-row hook-link" aria-label="Вебхук" onClick={() => go('hook')}>
+              <KeyRound size={17} />
+              <span className="spacer truncate">
+                {hook ? 'Вебхук · ' + hook : 'Отправка результатов в вебхук'}
               </span>
-              <ChevronRight size={17} />
+              <ChevronRight size={16} />
             </button>
             {runs[0] && !current && (
               <div>
@@ -837,7 +1085,12 @@ export default function Pipeline() {
           </>
         ) : tab === 'history' ? (
           <>
-            <p>Личные запуски в проекте «{project.name}». Откройте схему, чтобы посмотреть каждый ответ.</p>
+            <div className="row">
+              <strong className="spacer truncate">{project.name}</strong>
+              <button className="login" onClick={() => open('results')}>
+                Архив результатов
+              </button>
+            </div>
             {runs.length ? (
               <div>{runs.map(row)}</div>
             ) : (
@@ -853,8 +1106,8 @@ export default function Pipeline() {
               <div className="stack compact">
                 <h3>Передать другу</h3>
                 <p>
-                  Друг откроет ссылку в браузере и подтвердит запуск в «Потоке» на Mac. Его клиенты выполнят
-                  задания. Прогресс и ответы появятся на вашей схеме.
+                  Друг откроет ссылку и подтвердит один запуск в «Потоке» на Mac. Прогресс и ответы появятся
+                  на вашей схеме.
                 </p>
                 <button
                   className="primary"
@@ -891,40 +1144,42 @@ export default function Pipeline() {
                 </button>
               </div>
             </form>
-            <div className="stack compact">
-              <small>Если нет связи, можно обменяться файлами .potok</small>
-              <button
-                className="secondary"
-                disabled={!project.tasks.length}
-                onClick={() => inspect('export')}
-              >
-                <Download />
-                Подготовить копию
-              </button>
-              <input
-                ref={input}
-                type="file"
-                accept=".potok"
-                aria-label="Файл Потока"
-                hidden
-                style={{ display: 'none' }}
-                onChange={async (e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  if (!file) return
-                  if (file.size > 15000000) return fail('Файл больше 15 МБ.')
-                  try {
-                    inspect('import', JSON.parse(await file.text()))
-                  } catch {
-                    fail('Не удалось прочитать файл Потока.')
-                  }
-                }}
-              />
-              <button className="secondary" onClick={() => input.current?.click()}>
-                <FileUp />
-                Открыть файл .potok
-              </button>
-            </div>
+            <details className="flow-more">
+              <summary>Обмен файлами .potok</summary>
+              <div className="stack compact">
+                <button
+                  className="secondary"
+                  disabled={!project.tasks.length}
+                  onClick={() => inspect('export')}
+                >
+                  <Download />
+                  Подготовить копию
+                </button>
+                <input
+                  ref={input}
+                  type="file"
+                  accept=".potok"
+                  aria-label="Файл Потока"
+                  hidden
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (!file) return
+                    if (file.size > 15000000) return fail('Файл больше 15 МБ.')
+                    try {
+                      inspect('import', JSON.parse(await file.text()))
+                    } catch {
+                      fail('Не удалось прочитать файл Потока.')
+                    }
+                  }}
+                />
+                <button className="secondary" onClick={() => input.current?.click()}>
+                  <FileUp />
+                  Открыть файл .potok
+                </button>
+              </div>
+            </details>
             {!!grants.length && (
               <div className="stack compact">
                 <h4>Ожидают ответа · {grants.length}</h4>
@@ -950,7 +1205,7 @@ export default function Pipeline() {
                 <LockKeyhole size={22} />
               </div>
               <div className="stack compact">
-                <h3>Отправка с вашего Mac</h3>
+                <h3>Вебхук с вашего Mac</h3>
                 <p>
                   Вебхук принимает названия и ответы всех шагов через HTTPS POST. Адрес и токен хранятся в
                   Связке ключей macOS. Агентам и другу они недоступны. Ответы друга отправляются только с

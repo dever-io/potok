@@ -8,7 +8,6 @@ import {
   LoaderCircle,
   Play,
   RefreshCw,
-  Zap,
 } from 'lucide-react'
 import { clients, request, useApp, type Provider, type Task } from './model'
 
@@ -165,9 +164,6 @@ export function LocalLaunch({
   }
   return (
     <div className="launch-box">
-      <strong className="inline">
-        <Zap size={17} /> Запуск на этом Mac
-      </strong>
       <ClientInfo client={client} provider={provider} />
       {task?.execution?.state === 'failed' && <p className="warning">{task.execution.stage}</p>}
       {changed ? (
@@ -182,10 +178,7 @@ export function LocalLaunch({
               : 'Запустить агента'}
         </button>
       )}
-      <small>
-        Клиент получит текст задания, инструкции и результаты предыдущих этапов. Расход по тарифу клиента.
-        Ответ появится в карточке.
-      </small>
+      <small>По подписке на этом Mac. Клиент получит задание, инструкции и ответы предыдущих шагов.</small>
     </div>
   )
 }

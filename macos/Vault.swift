@@ -15,7 +15,8 @@ case "store":
     let payload = FileHandle.standardInput.readDataToEndOfFile()
     guard !payload.isEmpty && payload.count <= 16384 else { exit(2) }
     query[kSecValueData as String] = payload
-    query[kSecAttrLabel as String] = "Поток · вебхук"
+    let fields = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
+    query[kSecAttrLabel as String] = fields?["key"] == nil ? "Поток · вебхук" : "Поток · резерв"
     guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { exit(1) }
 case "read":
     query[kSecReturnData as String] = true

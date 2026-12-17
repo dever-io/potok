@@ -9,6 +9,8 @@ import { db, events, hash, check, newSession, snapshot, commit } from './store.m
 import { mutate } from './actions.mjs'
 import { serveMcp } from './mcp.mjs'
 import { downloadFiles, importFiles, personalFiles } from './projectFiles.mjs'
+import { plan } from './planner.mjs'
+import { initializeResults, results } from './results.mjs'
 
 const port = Number(process.env.PORT || 4317)
 const host = '127.0.0.1'
@@ -155,6 +157,9 @@ app.get('/api/events', (req, res) => {
     clearInterval(interval)
   })
 })
+app.post('/api/plan', plan)
+app.get('/api/results/:projectId', results)
+app.get('/api/results/:projectId/:itemId/:file', results)
 app.get('/api/project-files/:id', downloadFiles)
 app.post(
   '/api/project-files',
@@ -240,6 +245,7 @@ app.use((err, req, res, next) => {
 })
 app.listen(port, host, (error) => {
   if (error) throw error
+  initializeResults()
   initializeLive()
   initializeRunner()
   initializePipelines()

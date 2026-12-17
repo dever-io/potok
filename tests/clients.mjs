@@ -35,11 +35,26 @@ if(client==='codex'&&(!args.includes('read-only')||!args.includes('--ignore-user
 if(client==='claude'&&(!args.includes('--restricted')||!args.includes('--strict-mcp-config')))process.exit(4)
 if(client==='grok'&&(!args.includes('dontAsk')||!args.includes('--no-subagents')))process.exit(4)
 fs.appendFileSync(path.join(__dirname,'starts'),payload.title+'\n')
-const answer='Готово · '+payload.title+' · '+payload.inputs.map(i=>i.result).join(' ')
+const proposal=(name,titles)=>({name,tasks:titles.map((title,i)=>({
+  title,description:'Проверяемый результат · '+title,role:i===0?'ChatGPT':'human',depends:i===0?[]:i===titles.length-1?[1,2]:[1]
+}))})
+const answer=payload.title==='План проекта'&&payload.mode?JSON.stringify({variants:[
+ proposal('Быстрый старт',['Собрать макет','Создать страницу','Принять результат']),
+ proposal('Полный план',['Обсудить идею','Подготовить тексты','Подобрать фото','Проверить в браузере','Открыть сайт'])
+]}):'Готово · '+payload.title+' · '+payload.inputs.map(i=>i.result).join(' ')
 if(client==='codex')line({type:'turn.started'})
 if(client==='claude')line({type:'stream_event',event:{delta:{type:'text_delta',text:'Ответ'}}})
 if(client==='grok')line({type:'text',data:answer})
 line({type:'thought',data:'HIDDEN-TEST-CONTENT'})
+if(client==='codex'&&payload.title==='Quota test'){
+  line({type:'turn.failed',error:{message:'You have hit your usage limit.'}})
+  process.exit(1)
+}
+if(payload.title==='Code example') {
+  const data=String.fromCharCode(96).repeat(3)
+  if(client==='claude')line({type:'result',subtype:'success',result:'app.py\n'+data+'python\nprint(42)\n'+data})
+  process.exit(0)
+}
 if(payload.title==='fail'){
   line({type:'error',message:'429 HIDDEN-TEST-CONTENT'})
   process.exit(1)

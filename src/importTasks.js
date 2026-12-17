@@ -1,4 +1,5 @@
 import Papa from 'papaparse'
+import { sensitive } from './fileRules.js'
 
 // Read only candidate text files in the browser. A relative path is a preview label, never a server path.
 const skip =
@@ -7,8 +8,6 @@ const documentName =
   /^(?:readme|todo|tasks|roadmap|backlog|checklist)(?:\.[\w-]+)?(?:\.(?:md|mdx|txt|markdown))?$/i
 const sourceName =
   /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|swift|php|c|cpp|cs|h|hpp|m|mm|rb|sql|sh|html|css|vue|svelte)$/i
-const sensitive =
-  /(?:ptk_[\w-]{12,}|sk-(?:ant-|proj-)?[\w-]{16,}|xai-[\w-]{16,}|gh[pousr]_[\w-]{16,}|github_pat_|-----BEGIN [^\n]*PRIVATE KEY|bearer\s+[\w.-]{8,}|(?:password|passwd|secret|пароль|api[_ -]?key|token|токен)["']?\s*[:=]\s*\S+|:\/\/[^\s/]+:[^\s/]+@)/i
 const supported = /\.(mdx?|txt|markdown|json|csv)$/i
 
 function kind(file) {

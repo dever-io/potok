@@ -27,5 +27,7 @@ codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 "$app/Contents/MacOS/Potok" --check
 ditto -c -k --norsrc --keepParent "$app" "$stage/Potok-Mac-arm64.zip"
-mv "$stage/Potok-Mac-arm64.zip" .
-shasum -a 256 Potok-Mac-arm64.zip > Potok-Mac-arm64.zip.sha256
+output="${POTOK_OUTPUT:-.}"
+mkdir -p "$output"
+mv "$stage/Potok-Mac-arm64.zip" "$output/"
+(cd "$output" && shasum -a 256 Potok-Mac-arm64.zip > Potok-Mac-arm64.zip.sha256)

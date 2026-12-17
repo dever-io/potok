@@ -118,6 +118,7 @@ function summary(r) {
     created,
     state,
     sync: r.sync,
+    reserved: !!r.reserveId,
     until,
     delivery,
     total: r.tasks.length,
@@ -128,6 +129,34 @@ function findRun(f, runId) {
   const r = f?.runs.find((r) => r.id === runId)
   check(r, 'Запуск не найден.', 404)
   return r
+}
+function publicReserve({
+  side,
+  provider,
+  at,
+  zone,
+  expires,
+  inviteUntil,
+  approved,
+  using,
+  plan,
+  notice,
+  choices,
+}) {
+  return {
+    side,
+    provider,
+    at,
+    zone,
+    expires,
+    inviteUntil,
+    approved,
+    using,
+    name: plan.name,
+    count: plan.steps.length,
+    notice,
+    choices,
+  }
 }
 export function pipelineStatus(userId, teamId, projectId) {
   const flows = (db.pipelines || []).filter(
@@ -143,8 +172,17 @@ export function pipelineStatus(userId, teamId, projectId) {
       notice: f.schedule.notice,
     },
     runs: f.runs.map(summary),
+    ...(teamId && f.reserve && {
+      reserve: {
+        side: f.reserve.side,
+        approved: f.reserve.approved,
+        using: !!f.reserve.using,
+        expires: f.reserve.expires,
+      },
+    }),
     ...(!teamId && {
       hook: f.hook?.host,
+      reserve: f.reserve && publicReserve(f.reserve),
       grants: f.grants
         .filter((a) => a.until > Date.now())
         .map(({ id, until, plan }) => ({ id, until, name: plan.name })),
@@ -355,6 +393,7 @@ export async function pipelineAction(userId, action, b) {
       if (action === 'start') return { id: createRun(f, plan, 'local').id }
       if (action === 'schedule') {
         const { at, auto } = parse(schedule, b.schedule)
+        check(f.reserve?.side !== 'owner', 'Отключите резерв перед изменением расписания.')
         check(
           !auto || (f.hook && f.hook.host === b.host && plan.steps.every((i) => i.agent)),
           'Для автоотправки нужны вебхук и только шаги агентов.',
@@ -394,6 +433,7 @@ export async function pipelineAction(userId, action, b) {
     const t = r.tasks.find((i) => i.id === b.taskId)
     check(t && ready(r, t) && t.status === 'todo', 'Сначала завершите предыдущие шаги.')
     if (action === 'retry') {
+      check(!r.reserveId, 'Повтор не входит в разрешение на ежедневный запуск.')
       check(t.execution?.state === 'failed', 'Повтор доступен после ошибки.')
       return queue(r, r, t, userId)
     }
@@ -436,6 +476,61 @@ async function deliver(ctx, runId, host, auto) {
   return { delivery: state }
 }
 
+// Reserve runs are always separate from local jobs and never inherit webhook authority.
+export function validReserve(f, g, p, now = Date.now()) {
+  const a = f.reserve
+  if (!a || a.expires <= now || (!a.approved && a.inviteUntil <= now)) return false
+  if (a.side === 'friend') return true
+  try {
+    return (
+      f.schedule?.enabled &&
+      f.schedule.at === a.at &&
+      a.digest === f.schedule.digest &&
+      a.digest === fingerprint(source(g, p, f.userId)) &&
+      a.zone === Intl.DateTimeFormat().resolvedOptions().timeZone
+    )
+  } catch {
+    return false
+  }
+}
+function dispatchReserve(f, day, now) {
+  const a = f.reserve
+  a.using = true
+  a.last = day
+  const plan = structuredClone(a.plan)
+  for (const s of plan.steps) Object.assign(s.agent, { provider: a.provider, name: a.provider })
+  createRun(f, plan, 'remote', {
+    reserveId: a.id,
+    until: Math.min(a.expires, now + 7200000),
+    sync: 'waiting',
+  })
+}
+function handleFailure(ctx, runId) {
+  edit(ctx, (f, g, p) => {
+    const r = findRun(f, runId)
+    if (r.paused || r.stopped || !f.schedule?.enabled) return
+    r.paused = true
+    const a = f.reserve
+    const errors = r.tasks.map((t) => t.execution).filter((job) => job?.state === 'failed')
+    if (
+      a?.side === 'owner' &&
+      a.approved &&
+      !a.using &&
+      validReserve(f, g, p) &&
+      r.scheduleDigest === a.digest &&
+      r.day === clock(new Date()).date &&
+      a.last !== r.day &&
+      errors.length &&
+      errors.every((job) => job.quota && job.provider !== a.provider) &&
+      !f.runs.some((other) => other !== r && !other.stopped && !complete(other))
+    ) {
+      stopAll(r)
+      delete r.autoHook
+      dispatchReserve(f, r.day, Date.now())
+      f.schedule.notice = 'Лимит исчерпан. Схема передана резервному исполнителю с первого шага.'
+    } else pause(f, 'Клиент вернул ошибку. Проверьте запуск перед включением расписания.')
+  })
+}
 export function tick(now = new Date()) {
   const { date, time } = clock(now)
   for (const flow of db.pipelines || []) {
@@ -464,7 +559,10 @@ export function tick(now = new Date()) {
       if (f.lastDaily === date) return
       f.lastDaily = date
       delete schedule.notice
-      createRun(f, plan, 'daily', { autoHook: schedule.hookId })
+      if (f.reserve?.side === 'owner' && f.reserve.using && validReserve(f, g, p, now.getTime()))
+        dispatchReserve(f, date, now.getTime())
+      else
+        createRun(f, plan, 'daily', { autoHook: schedule.hookId, day: date, scheduleDigest: schedule.digest })
     })
   }
 }
@@ -489,12 +587,20 @@ export function initializePipelines() {
       const { userId, teamId, projectId } = f
       const ctx = { userId, teamId, projectId }
       for (const r of f.runs) {
+        if (
+          r.mode === 'remote' &&
+          r.reserveId &&
+          f.reserve?.id === r.reserveId &&
+          failed(r) &&
+          f.schedule?.enabled
+        ) {
+          edit(ctx, (draft) =>
+            pause(draft, 'Ошибка резервного клиента. Проверьте запуск перед включением расписания.'),
+          )
+          break
+        }
         if (r.mode !== 'daily' || r.stopped || r.delivery) continue
-        if (failed(r) && f.schedule?.enabled && !r.paused)
-          edit(ctx, (draft) => {
-            findRun(draft, r.id).paused = true
-            pause(draft, 'Клиент вернул ошибку. Проверьте запуск перед включением расписания.')
-          })
+        if (failed(r) && f.schedule?.enabled && !r.paused) handleFailure(ctx, r.id)
         if (
           complete(r) &&
           r.autoHook &&
@@ -550,4 +656,4 @@ export function liveSource(ctx, b) {
   )
   return livePlan(plan)
 }
-export { edit, flowFor, createRun, complete, stopAll, rejectKeys }
+export { edit, flowFor, createRun, complete, stopAll, rejectKeys, clock }

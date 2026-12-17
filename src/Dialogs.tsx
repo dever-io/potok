@@ -1,10 +1,22 @@
 import Pipeline from './Pipeline'
 import { useState } from 'react'
-import { Check, ChevronRight, Folder, Link2, Plus, Trash2, UserRoundPlus } from 'lucide-react'
-import { Avatar, colors, CopyBox, Empty, Modal, time, useApp, type Project } from './model'
+import {
+  Users,
+  Activity,
+  Check,
+  ChevronRight,
+  Folder,
+  Link2,
+  Plus,
+  Trash2,
+  UserRoundPlus,
+} from 'lucide-react'
+import { mcp, Avatar, colors, CopyBox, Empty, Modal, time, useApp, type Project } from './model'
 import { TaskEditor, Split, TaskSearch } from './Tasks'
 import { AgentSettings, McpPanel } from './Agents'
 import { Experiments, ProjectImport } from './ProjectImport'
+import { Results } from './Results'
+import { Planner } from './Planner'
 import { ProjectFiles } from './ProjectFiles'
 
 function Invite() {
@@ -114,6 +126,15 @@ function ProjectSettings({ editing }: { editing: boolean }) {
             onChange={(e) => setName(e.target.value)}
           />
         </label>
+        {!editing && data.canLaunch && (
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => open('plan', { action: 'new', label: name })}
+          >
+            Составить план с ИИ
+          </button>
+        )}
         <div className="swatches row">
           {Object.entries(colors).map(([k, v]) => (
             <button
@@ -160,7 +181,7 @@ function ProjectSettings({ editing }: { editing: boolean }) {
   )
 }
 function Settings({ create }: { create: boolean }) {
-  const { team, run, choose, close, me, toast } = useApp()
+  const { team, run, choose, close, me, toast, open } = useApp()
   const [name, setName] = useState(create ? '' : team.name)
   const [first, rename] = useState(create ? '' : me.name)
   return (
@@ -196,7 +217,7 @@ function Settings({ create }: { create: boolean }) {
             value={first}
             required
             onChange={(e) => rename(e.target.value)}
-            placeholder="Название проекта"
+            placeholder={create ? 'Название проекта' : 'Ваше имя'}
           />
         </label>
         {!create && (
@@ -207,6 +228,13 @@ function Settings({ create }: { create: boolean }) {
               <p>Orbit Studio — пример. Для работы с чистого листа создайте команду в меню над поиском.</p>
             )}
           </div>
+        )}
+        {!create && (
+          <button type="button" className="item" onClick={() => open('mcp')}>
+            <img src={mcp} width="18" alt="" />
+            <span className="spacer">MCP-сервер</span>
+            <ChevronRight size={16} />
+          </button>
         )}
         <button className="primary" disabled={!first.trim() || !name.trim()}>
           {create ? 'Создать команду' : 'Сохранить'}
@@ -277,6 +305,17 @@ export default function Dialogs() {
       return <Experiments />
     case 'import':
       return <ProjectImport />
+    case 'results':
+      return <Results key={project.id} />
+    case 'plan':
+      return (
+        <Planner
+          key={project.id + action}
+          example={action === 'example'}
+          newProject={action === 'new'}
+          initialName={label}
+        />
+      )
     case 'pipeline':
       return <Pipeline key={project.id} />
     case 'new':
@@ -349,6 +388,14 @@ export default function Dialogs() {
                 {t.id === team.id && <Check color="#396aff" size={18} />}
               </button>
             ))}
+            <div className="workspace-links">
+              <button className="item" onClick={() => open('team')}>
+                <Users size={17} /> Участники команды
+              </button>
+              <button className="item" onClick={() => open('activity')}>
+                <Activity size={17} /> Активность
+              </button>
+            </div>
             <button className="secondary" onClick={() => open('addTeam')}>
               <Plus />
               Создать команду
@@ -409,9 +456,16 @@ export default function Dialogs() {
             {action === 'remove_member' && (
               <p>Участник и его агенты потеряют доступ. Неиспользованные приглашения будут отозваны.</p>
             )}
+            {action === 'delete_task' && (
+              <p>
+                Вместе с задачей удалятся её архивы. Нужные версии можно заранее скачать в разделе
+                «Результаты».
+              </p>
+            )}
             {action === 'delete_project' && (
               <p>
-                Все задачи, заметки и история запусков проекта будут удалены. Это действие нельзя отменить.
+                Удалятся задачи, заметки, история запусков, копия файлов и архивы проекта. Это действие нельзя
+                отменить.
               </p>
             )}
             <div className="row">

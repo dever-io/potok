@@ -68,7 +68,12 @@ export async function importFiles(req) {
     check(false, 'Не удалось сохранить копию на Mac. Проверьте свободное место.', 500)
   }
   try {
-    return mutate('import_project', input, { userId: req.userId, device: true, archiveKey: key })
+    check(!input.projectId, 'Копия файлов доступна только для нового проекта.')
+    return mutate(input.plan ? 'apply_plan' : 'import_project', input, {
+      userId: req.userId,
+      device: true,
+      archiveKey: key,
+    })
   } catch (e) {
     discard(key)
     throw e

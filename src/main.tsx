@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Activity,
+  FileArchive,
   ArrowRight,
   CheckSquare,
   ChevronsUpDown,
@@ -17,12 +17,11 @@ import {
   CalendarClock,
   Plus,
   Search,
+  Sparkles,
   Settings2,
   SlidersHorizontal,
-  Users,
   Workflow,
   X,
-  Ellipsis,
   Check,
   UserRoundPlus,
 } from 'lucide-react'
@@ -34,7 +33,6 @@ import {
   Empty,
   statuses,
   Badge,
-  mcp,
   type Status,
   type Data,
   type Task,
@@ -161,8 +159,20 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
   useEffect(() => {
     if (!data.canLaunch) return
     const receive = () => {
-      if (location.hash === '#experiments' || location.hash === '#import') {
-        show({ type: location.hash === '#experiments' ? 'experiments' : 'import' })
+      const screen = location.hash.slice(1)
+      if (screen === 'plan-demo') {
+        show({ type: 'plan', action: 'example' })
+        history.replaceState(null, '', '/')
+        return
+      }
+      if (
+        screen === 'pipeline' ||
+        screen === 'results' ||
+        screen === 'experiments' ||
+        screen === 'import' ||
+        screen === 'plan'
+      ) {
+        show({ type: screen })
         history.replaceState(null, '', '/')
         return
       }
@@ -249,6 +259,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
   async function run(action: string, args: Record<string, unknown> = {}) {
     try {
       const r = await request(action, { teamId: team.id, ...args })
+      if (action === 'apply_plan') setView('map')
       setData(r.data)
       return r.value
     } catch (e: any) {
@@ -269,6 +280,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
       }
       if (
         !dialog &&
+        !watch &&
         !e.metaKey &&
         !e.ctrlKey &&
         e.code === 'KeyN' &&
@@ -280,7 +292,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [dialog])
+  }, [dialog, watch])
   useEffect(() => {
     document.title = (project?.name || 'Команды') + ' · Поток'
   }, [project?.name])
@@ -352,14 +364,12 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
               <CheckSquare />
               Мои задачи{mine > 0 && <small>{mine}</small>}
             </button>
-            <button onClick={() => open('team')}>
-              <Users />
-              Команда
-            </button>
-            <button onClick={() => open('activity')}>
-              <Activity />
-              Активность
-            </button>
+            {data.canLaunch && (
+              <button onClick={() => open('results')}>
+                <FileArchive />
+                Результаты
+              </button>
+            )}
             <h3>
               Проекты
               {data.canLaunch && (
@@ -435,18 +445,15 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
             )}
           </nav>
           <div className="bottom">
-            <button onClick={() => open('mcp')}>
-              <img src={mcp} width="19" alt="" />
-              MCP-сервер
-            </button>
-            <button onClick={() => open('settings')}>
-              <Settings2 />
-              Настройки
-            </button>
-            <button className="profile" onClick={() => open('settings')}>
+            <button
+              className="profile"
+              title="Настройки"
+              aria-label="Настройки"
+              onClick={() => open('settings')}
+            >
               <Avatar item={me} size={33} />
               <span className="truncate">{me.name}</span>
-              <Ellipsis />
+              <Settings2 />
             </button>
           </div>
         </aside>
@@ -465,7 +472,18 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
               </span>
             )}
             <div className="spacer" />
-            {data.fileProjects?.includes(project.id) && (
+            {data.canLaunch && !watched && (
+              <button
+                className="secondary flow-toggle plan-action"
+                title="План с ИИ"
+                aria-label="План с ИИ"
+                onClick={() => open('plan')}
+              >
+                <Sparkles />
+                <span>План с ИИ</span>
+              </button>
+            )}
+            {!watched && data.fileProjects?.includes(project.id) && (
               <button
                 className="secondary flow-toggle"
                 title="Файлы проекта"
@@ -494,19 +512,23 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                 </span>
               </button>
             )}
-            <button className="faces" title="Участники команды" onClick={() => open('team')}>
-              {team.members.slice(0, 4).map((p) => (
-                <Avatar item={p} key={p.id} size={33} />
-              ))}
-              {team.members.length > 4 && <span>+{team.members.length - 4}</span>}
-            </button>
-            <button className="invite" title="Пригласить участника" onClick={() => open('invite')}>
-              <UserRoundPlus size={17} />
-            </button>
-            <span className="divider" />
-            <button className="primary new" title="Новая задача (N)" onClick={() => open('new')}>
-              <Plus /> <span>Новая задача</span>
-            </button>
+            {!watched && (
+              <>
+                <button className="faces" title="Участники команды" onClick={() => open('team')}>
+                  {team.members.slice(0, 2).map((p) => (
+                    <Avatar item={p} key={p.id} size={30} />
+                  ))}
+                  {team.members.length > 2 && <span>+{team.members.length - 2}</span>}
+                </button>
+                <button className="invite" title="Пригласить участника" onClick={() => open('invite')}>
+                  <UserRoundPlus size={17} />
+                </button>
+                <span className="divider" />
+                <button className="primary new" title="Новая задача (N)" onClick={() => open('new')}>
+                  <Plus /> <span>Новая задача</span>
+                </button>
+              </>
+            )}
           </header>
           {watched ? (
             <LiveBoard key={watched.id} summary={watched} back={() => setWatch('')} />
@@ -603,6 +625,11 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
               {!tasks.length && (isFilter || !project.notes.length || view === 'list') && (
                 <div className="blank">
                   <Empty>{isFilter ? 'По фильтру задач нет' : 'Создайте первую задачу проекта'}</Empty>
+                  {!isFilter && data.canLaunch && (
+                    <button className="primary start-plan" onClick={() => open('plan')}>
+                      <Sparkles /> Составить план с ИИ
+                    </button>
+                  )}
                   <button className="secondary" onClick={() => (isFilter ? reset() : open('new'))}>
                     {isFilter ? <X /> : <Plus />}
                     {isFilter ? 'Сбросить фильтр' : 'Новая задача'}

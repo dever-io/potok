@@ -5,6 +5,7 @@ import {
   createDecipheriv,
   createHash,
   createPublicKey,
+  createPrivateKey,
   diffieHellman,
   generateKeyPairSync,
   hkdfSync,
@@ -22,17 +23,21 @@ const address =
     : 'wss://broker.emqx.io:8084/mqtt'
 const keyText = /^[\w-]{43}\.[\w-]{43}$/
 const raw = (x) => Buffer.from(x, 'base64url')
-export function channel(invitation, onMessage) {
-  const owner = !invitation
-  const { privateKey, publicKey } = generateKeyPairSync('x25519')
+export function channel(invitation, onMessage, identity) {
+  const owner = identity ? identity.owner : !invitation
+  const privateKey = identity
+    ? createPrivateKey({ format: 'jwk', key: identity.key })
+    : generateKeyPairSync('x25519').privateKey
+  const publicKey = createPublicKey(privateKey)
   const mine = publicKey.export({ format: 'jwk' }).x
-  const code = owner ? randomBytes(32).toString('base64url') + '.' + mine : invitation
+  const code = identity?.code ?? (owner ? randomBytes(32).toString('base64url') + '.' + mine : invitation)
   check(typeof code === 'string' && keyText.test(code), 'Ссылка Потока повреждена.')
   const [salt, host] = code.split('.')
   check(
     raw(salt).toString('base64url') === salt && raw(host).toString('base64url') === host,
     'Ссылка Потока повреждена.',
   )
+  check(!owner || host === mine, 'Ошибка ключа приглашения.')
   const topic = 'potok/v1/' + createHash('sha256').update(code).digest('hex') + '/'
   const inbox = owner ? 'owner' : 'guest'
   const outbox = owner ? 'guest' : 'owner'
@@ -159,5 +164,12 @@ export function channel(invitation, onMessage) {
       client.on('message', receive)
     })
   }
-  return { open, send, close, code, isOnline: () => subscribed && !closed }
+  return {
+    open,
+    send,
+    close,
+    code,
+    identity: () => ({ owner, code, key: privateKey.export({ format: 'jwk' }) }),
+    isOnline: () => subscribed && !closed,
+  }
 }
