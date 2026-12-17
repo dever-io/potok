@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'"
+    />
+    <title>Поток · Запуск по приглашению</title>
+    <meta
+      name="description"
+      content="Проверьте шаги в приложении «Поток» на Mac и подтвердите запуск через своих агентов."
+    />
+    <link rel="icon" href="./potok.svg" />
+    <script src="./invite.js"></script>
+    <link rel="stylesheet" href="./invite.css" />
+  </head>
+  <body>
+    <header><img src="./potok.svg" alt="" width="33" height="33" />Поток</header>
+    <main>
+      <div class="art" aria-hidden="true">
+        <svg class="wires" viewBox="0 0 380 208" fill="none">
+          <g stroke="#89a9ff" stroke-width="2">
+            <path
+              d="M60 104C128 104 85 37 147 37H235C294 37 255 104 320 104M60 104H320M60 104C128 104 85 171 147 171H235C294 171 255 104 320 104"
+            />
+          </g>
+          <g fill="white" stroke="#4e77ff" stroke-width="2">
+            <circle cx="64" cy="104" r="4" />
+            <circle cx="316" cy="104" r="4" />
+          </g>
+          <g fill="#3c68fe">
+            <circle cx="105" cy="70" r="3.5" />
+            <circle cx="273" cy="139" r="3.5" />
+          </g>
+        </svg>
+        <span class="tile launch"
+          ><svg viewBox="0 0 24 24">
+            <path
+              fill="currentColor"
+              d="M6 4.8a1.8 1.8 0 0 1 2.7-1.54l12.1 7.2a1.8 1.8 0 0 1 0 3.08l-12.1 7.2A1.8 1.8 0 0 1 6 19.2Z"
+            /></svg
+        ></span>
+        <span class="agent"><img src="./openai.svg" alt="" />ChatGPT</span>
+        <span class="agent"><img src="./claude-color.svg" alt="" />Claude</span>
+        <span class="agent"><img src="./grok.svg" alt="" />Grok</span>
+        <span class="tile done"
+          ><svg viewBox="0 0 24 24">
+            <path
+              d="M4 12l5.3 5.3L20 6.6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            /></svg
+        ></span>
+      </div>
+      <section>
+        <h1 id="heading">Запуск по приглашению</h1>
+        <p id="intro">На Mac с приложением «Поток» вставьте ссылку, которую прислал владелец пайплайна.</p>
+        <noscript
+          >Включите JavaScript или вставьте приглашение в разделе «Пайплайн» → «Передача» в
+          приложении.</noscript
+        >
+        <form id="invite" hidden>
+          <div id="entry">
+            <label for="link">Ссылка на запуск</label>
+            <input
+              type="text"
+              id="link"
+              maxlength="512"
+              autocomplete="off"
+              placeholder="Вставьте ссылку из сообщения"
+              autocapitalize="off"
+              spellcheck="false"
+              required
+            />
+            <div id="error" role="alert"></div>
+          </div>
+          <button id="open" type="submit"><img src="./potok.svg" alt="" />Открыть в «Потоке»</button>
+        </form>
+        <div id="help" role="status" hidden>
+          Разрешите браузеру открыть «Поток». Проверьте задания и нажмите «Запустить» в приложении.
+        </div>
+        <button type="button" class="plain" id="local" hidden>Приложение уже открыто</button>
+        <details>
+          <summary>Как запустить в первый раз?</summary>
+          <p>
+            Попросите у владельца приложение «Поток» для Mac с Apple Silicon. Распакуйте архив и откройте
+            приложение. Нужны клиенты для тех агентов, которые есть в задании.
+          </p>
+          <p>
+            Для ChatGPT нужен Codex CLI, для Claude — Claude Code, для Grok — Grok CLI. «Поток» проверит вход
+            перед запуском. Лимиты списываются по условиям ваших тарифов.
+          </p>
+          <p>
+            Если ссылка не открывается, вставьте её в «Пайплайн» → «Передача» в приложении. Владелец должен
+            оставаться на связи. Ссылка действует два часа с момента создания.
+          </p>
+        </details>
+      </section>
+    </main>
+    <footer>
+      <svg
+        width="17"
+        height="17"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.9"
+        stroke-linecap="round"
+      >
+        <rect x="5" y="10" width="14" height="11" rx="3" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2" />
+      </svg>
+      Личные ключи остаются на ваших устройствах
+    </footer>
+  </body>
+</html>

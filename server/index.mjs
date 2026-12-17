@@ -1,0 +1,222 @@
+import { liveAction, initializeLive, invitation } from './live.mjs'
+import { pipelineStatus, pipelineAction, runView, initializePipelines } from './pipelines.mjs'
+import { initializeRunner } from './runner.mjs'
+import { probe, signIn, updateGrok } from './clients.mjs'
+import express from 'express'
+import { resolve } from 'node:path'
+import { networkInterfaces } from 'node:os'
+import { db, events, hash, check, newSession, snapshot, commit } from './store.mjs'
+import { mutate } from './actions.mjs'
+import { serveMcp } from './mcp.mjs'
+
+const port = Number(process.env.PORT || 4317)
+const host = '127.0.0.1'
+const dev = process.argv.includes('--dev')
+const app = express()
+app.disable('x-powered-by')
+const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1']
+const ips = Object.entries(networkInterfaces())
+  .sort(([a], [b]) => Number(/^en/.test(b)) - Number(/^en/.test(a)))
+  .flatMap(([, interfaces]) => interfaces)
+  .filter(
+    (i) =>
+      !i.internal && i.family === 'IPv4' && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address),
+  )
+  .map((i) => i.address)
+const allowed = new Set(['localhost', '[::1]', '127.0.0.1', host, ...ips])
+const address = ips[0]
+let lan
+let changing = false
+// Never expose Vite or open a network listener on startup.
+async function share(enable) {
+  check(!changing, 'Подождите завершения предыдущего запроса', 409)
+  check(!dev && address, 'Нет доступного адреса локальной сети')
+  changing = true
+  try {
+    if (enable && !lan) {
+      lan = await new Promise((resolve, reject) => {
+        const server = app.listen(port, address, (error) => {
+          if (error)
+            reject(Object.assign(new Error('Не удалось открыть доступ в этой сети.'), { status: 409 }))
+          else resolve(server)
+        })
+      })
+    } else if (!enable && lan) {
+      lan.close()
+      lan.closeAllConnections()
+      lan = undefined
+    }
+    commit(() => {})
+  } finally {
+    changing = false
+  }
+}
+app.use((req, res, next) => {
+  const origin = req.get('origin')
+  check(allowed.has(req.hostname), 'Недопустимый адрес сервера', 403)
+  check(!origin || origin === req.protocol + '://' + req.get('host'), 'Недопустимый источник запроса', 403)
+  res.set({
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  })
+  if (req.path.startsWith('/api/') || req.path === '/mcp') res.set('Cache-Control', 'no-store')
+  next()
+})
+app.get('/health', (_, res) => res.type('text').send('potok-local'))
+const json = express.json({ limit: '512kb' })
+const files = express.json({ limit: '16mb' })
+app.use((req, res, next) =>
+  (req.path.startsWith('/api/pipeline/') && loopback.includes(req.socket.remoteAddress) ? files : json)(
+    req,
+    res,
+    next,
+  ),
+)
+app.post('/mcp', serveMcp)
+app.all('/mcp', (_, res) => res.status(405).end())
+app.use('/api', (req, res, next) => {
+  const cookie = req
+    .get('cookie')
+    ?.split('; ')
+    .find((s) => s.startsWith('potok_' + port + '='))
+  const digest = hash(cookie?.split('=')[1] || '')
+  const session = db.sessions.find((s) => s.digest === digest && s.until > Date.now())
+  req.userId = session?.userId
+  req.local = loopback.includes(req.socket.remoteAddress)
+  req.device = req.local && !!req.userId && db.teams.some((g) => g.demo && g.owner === req.userId)
+  if (req.method === 'POST') check(req.is('application/json'), 'Ожидается JSON', 415)
+  next()
+})
+function data(req, userId = req.userId) {
+  const canLaunch = req.local && db.teams.some((g) => g.demo && g.owner === userId)
+  return {
+    ...snapshot(userId),
+    pipelines: canLaunch ? pipelineStatus(userId) : [],
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    local: req.local,
+    canLaunch,
+    lanAddress: req.local && !dev ? address : undefined,
+    shareOrigin: req.local && lan ? 'http://' + address + ':' + port : undefined,
+  }
+}
+app.get('/api/invite/:code', (req, res) => {
+  const invite = db.invites.find((i) => i.digest === hash(req.params.code) && i.until > Date.now())
+  check(invite, 'Эта ссылка уже использована или истекла.', 404)
+  const g = db.teams.find((t) => t.id === invite.teamId)
+  res.json({
+    team: g.name,
+    teamId: g.id,
+    projectId: invite.projectId,
+    me: db.users.find((u) => u.id === req.userId),
+    joined: g.members.includes(req.userId),
+  })
+})
+app.post('/api/session', (req, res) => {
+  const { name, code } = req.body
+  if (!req.userId || code) {
+    check(
+      !code ||
+        (typeof code === 'string' &&
+          (req.userId || (typeof name === 'string' && name.trim().length >= 1 && name.length <= 60))),
+      'Укажите ваше имя',
+    )
+    const r = newSession(req.userId, code ? name?.trim() : undefined, code, req.local)
+    res.cookie('potok_' + port, r.token, { httpOnly: true, sameSite: 'strict', maxAge: 365 * 86400000 })
+    req.userId = r.data.me.id
+  }
+  res.json(data(req))
+})
+app.use('/api', (req, _, next) => {
+  check(req.userId, 'Откройте ссылку-приглашение от участника команды.', 401)
+  next()
+})
+app.get('/api/state', (req, res) => res.json(data(req)))
+app.get('/api/events', (req, res) => {
+  res.set({ 'Content-Type': 'text/event-stream', Connection: 'keep-alive' })
+  res.flushHeaders()
+  const send = () => res.write('data: ' + db.revision + '\n\n')
+  events.on('change', send)
+  send()
+  const interval = setInterval(() => res.write(': keepalive\n\n'), 20000)
+  req.on('close', () => {
+    events.off('change', send)
+    clearInterval(interval)
+  })
+})
+app.post('/api/share', async (req, res) => {
+  check(req.local, 'Доступно только на компьютере с сервером', 403)
+  check(typeof req.body.enable === 'boolean', 'Укажите режим доступа')
+  await share(req.body.enable)
+  res.json({ data: data(req) })
+})
+app.get('/api/client/:provider', async (req, res) => {
+  check(req.device, 'Только на компьютере с сервером', 403)
+  res.json(await probe(req.params.provider))
+})
+app.post('/api/client/Grok/update', async (req, res) => {
+  check(
+    req.device && req.get('origin') === req.protocol + '://' + req.get('host'),
+    'Только с местной доски.',
+    403,
+  )
+  check(req.body?.confirm === true, 'Подтвердите обновление Grok CLI.')
+  await updateGrok()
+  res.json({ ok: true })
+})
+app.post('/api/client/:provider/login', (req, res) => {
+  check(
+    req.device && req.get('origin') === req.protocol + '://' + req.get('host'),
+    'Только с местной доски',
+    403,
+  )
+  signIn(req.params.provider)
+  res.json({ state: 'waiting', detail: 'Завершите вход в браузере' })
+})
+app.get('/api/pipeline/run/:id', (req, res) => {
+  check(req.device, 'Только на этом Mac.', 403)
+  res.json({ ...runView(req.userId, req.params.id), url: invitation(req.userId, req.params.id) })
+})
+app.post('/api/pipeline/:action', async (req, res) => {
+  check(
+    req.device && req.get('origin') === req.protocol + '://' + req.get('host'),
+    'Только с местной доски.',
+    403,
+  )
+  const handle = req.params.action.startsWith('live-') ? liveAction : pipelineAction
+  const value = await handle(req.userId, req.params.action, req.body)
+  res.json({ value, data: data(req) })
+})
+app.post('/api/:action', (req, res) => {
+  const { autoRun, ...input } = req.body
+  check(autoRun === undefined || typeof autoRun === 'boolean', 'Некорректный режим запуска.')
+  const device = req.device && req.get('origin') === req.protocol + '://' + req.get('host')
+  const value = mutate(req.params.action, input, { userId: req.userId, device, autoRun })
+  res.json({ value, data: data(req) })
+})
+app.use('/api', (_, res) => res.sendStatus(404))
+if (dev) {
+  const { createServer } = await import('vite')
+  const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'spa' })
+  app.use((req, res, next) => {
+    if (/^\/(?:\.data|tests|server)(?:\/|$)/.test(req.path)) return res.sendStatus(404)
+    next()
+  })
+  app.use(vite.middlewares)
+} else {
+  app.use(express.static('dist'))
+  app.get('/', (_, res) => res.sendFile(resolve('dist/index.html')))
+}
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err)
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Некорректный JSON.' })
+  if (!err.status) console.error(err)
+  res.status(err.status || 500).json({ error: err.status ? err.message : 'Внутренняя ошибка сервера' })
+})
+app.listen(port, host, (error) => {
+  if (error) throw error
+  initializeLive()
+  initializeRunner()
+  initializePipelines()
+  console.log('Поток · http://' + host + ':' + port)
+})
