@@ -1,0 +1,211 @@
+.modal:has(.chat-preview) {
+  width: min(680px, 95vw);
+}
+.chat-tasks {
+  --ct-bg: #fff;
+  --ct-fg: #172439;
+  --ct-sub: #50617b;
+  --ct-border: #dfe5f0;
+  --ct-accent: #234dd1;
+  --ct-hover: #eff4ff;
+  --ct-green: #107659;
+  color: var(--ct-fg);
+  background: var(--ct-bg);
+  border: 1px solid var(--ct-border);
+  font:
+    500 14px/1.5 'Manrope Variable',
+    -apple-system,
+    sans-serif;
+  border-radius: 16px;
+  overflow: hidden;
+  min-width: 0;
+}
+html[data-chat-theme='dark'] .chat-tasks {
+  --ct-bg: #1d2330;
+  --ct-fg: #fcfcff;
+  --ct-sub: #c2cde1;
+  --ct-border: #404a5a;
+  --ct-accent: #a7c5ff;
+  --ct-hover: #2a3753;
+  --ct-green: #6bd8ae;
+}
+.chat-tasks button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  background: transparent;
+  border: none;
+  align-items: center;
+  text-align: left;
+}
+.chat-tasks button:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: -2px;
+}
+.chat-tasks button:hover,
+.chat-tasks button[aria-pressed='true'] {
+  background: var(--ct-hover);
+  color: var(--ct-accent);
+}
+.chat-tasks button:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+.chat-tasks .ct-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 14px 12px;
+}
+.ct-head > svg {
+  color: var(--ct-accent);
+  flex-shrink: 0;
+}
+.ct-head strong {
+  flex: 1;
+  font-size: 16px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-head > span,
+.ct-info {
+  color: var(--ct-sub);
+  font-size: 13px;
+}
+.ct-head .ct-icon {
+  padding: 6px;
+  border-radius: 7px;
+}
+.ct-filter {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0 9px 10px;
+  gap: 2px;
+}
+.ct-filter button {
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--ct-sub);
+  font-weight: 650;
+  font-size: 12px;
+}
+.ct-list,
+.ct-detail {
+  max-height: 390px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ct-list button {
+  border-top: 1px solid var(--ct-border);
+  padding: 14px;
+  width: 100%;
+  gap: 10px;
+  justify-content: flex-start;
+}
+.ct-list button > svg {
+  flex-shrink: 0;
+  color: var(--ct-sub);
+}
+.ct-task {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.ct-task strong {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.ct-task > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ct-sub);
+  font-size: 12px;
+}
+.ct-progress {
+  display: grid;
+  max-width: 32%;
+  gap: 5px;
+  justify-items: end;
+}
+.ct-progress progress {
+  max-width: 100%;
+  width: 85px;
+  height: 5px;
+  accent-color: var(--ct-accent);
+}
+.ct-state {
+  color: var(--ct-sub);
+  font-size: 12px;
+  font-weight: 650;
+}
+.ct-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.6px solid currentColor;
+  border-radius: 100%;
+  color: var(--ct-sub);
+}
+.ct-dot:not(.todo) {
+  background: currentColor;
+}
+.ct-dot.ready,
+.ct-state.ready,
+.ct-state.running,
+.ct-dot.running {
+  color: var(--ct-accent);
+}
+.ct-dot.done,
+.ct-state.done {
+  color: var(--ct-green);
+}
+.ct-dot.review {
+  color: #cb8c23;
+}
+.ct-info {
+  padding: 18px;
+  text-align: center;
+}
+.ct-detail {
+  padding: 15px 18px;
+  border-top: 1px solid var(--ct-border);
+  overflow-wrap: anywhere;
+}
+.ct-detail p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: var(--ct-fg);
+  font-size: 14px;
+  margin: 7px 0 16px;
+}
+.ct-detail h3 {
+  font-size: 18px;
+  margin: 6px 0;
+}
+.ct-inputs {
+  margin: 15px 0;
+}
+.ct-inputs summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+@media (max-width: 440px) {
+  .ct-list button {
+    padding: 12px 9px;
+    gap: 6px;
+  }
+  .ct-filter button {
+    padding: 7px;
+  }
+  .ct-list button > svg {
+    display: none;
+  }
+  .ct-detail {
+    padding: 12px;
+  }
+}

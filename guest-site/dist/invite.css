@@ -44,6 +44,18 @@ button,
   align-items: center;
   justify-content: center;
 }
+#language {
+  font:
+    650 14px Manrope,
+    sans-serif;
+  margin-left: 12px;
+  border: 1px solid #dce3f2;
+  border-radius: 9px;
+  background: white;
+  color: #264995;
+  padding: 8px;
+  cursor: pointer;
+}
 header {
   gap: 10px;
   font-size: 1.65rem;

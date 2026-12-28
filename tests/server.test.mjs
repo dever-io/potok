@@ -19,7 +19,7 @@ test('local workspace, collaboration and authenticated MCP', async (t) => {
   let server
   async function start() {
     server = spawn(process.execPath, ['server/index.mjs'], {
-      env: { ...process.env, PORT: port, POTOK_HOST: '127.0.0.1', POTOK_DATA: dir },
+      env: { ...process.env, FLOCKWORK_OFFLINE: '1', PORT: port, POTOK_HOST: '127.0.0.1', POTOK_DATA: dir },
       stdio: ['ignore', 'pipe', 'inherit'],
     })
     await once(server.stdout, 'data')
@@ -51,6 +51,19 @@ test('local workspace, collaboration and authenticated MCP', async (t) => {
     member = session(),
     stranger = session()
   const initial = await owner('session', {})
+  await t.test('English defaults and request-specific error messages', async () => {
+    assert.equal(initial.me.name, 'Me')
+    assert.equal(initial.teams[0].projects[0].name, 'Website launch')
+    for (const [language, message] of [
+      ['ru', 'Эта ссылка уже использована или истекла.'],
+      ['en', 'This link has already been used or has expired.'],
+      ['*', 'This link has already been used or has expired.'],
+    ]) {
+      const response = await fetch(base + '/api/invite/invalid', { headers: { 'Accept-Language': language } })
+      assert.equal(response.status, 404)
+      assert.equal((await response.json()).error, message)
+    }
+  })
   const teamId = (await owner('create_team', { name: 'Studio', first: 'Project' })).value.id
   const projectId = (await owner('state')).teams[1].projects[0].id
   const { code } = (await owner('invite_member', { teamId, projectId })).value
@@ -125,14 +138,42 @@ test('local workspace, collaboration and authenticated MCP', async (t) => {
     await runner.call('report_progress', { ...common, progress: 65, message: 'progress' })
     assert.equal((await owner('state')).teams[1].projects[0].tasks[1].progress, 65)
     await runner.call('submit_result', { ...common, result: 'tested' })
-    assert.equal((await admin.call('get_task', common)).status, 'review')
-    await owner('update_task', { teamId, ...common, status: 'done' })
-    const c = await admin.call('create_task', { projectId, title: 'next', depends: [b.id] })
-    await admin.call('split_task', { projectId, taskId: c.id, parts: [{ title: 'one' }, { title: 'two' }] })
-    const p = await admin.call('get_project', { projectId })
-    assert.equal(p.tasks.length, 5)
-    assert.equal(p.tasks[2].depends.length, 2)
+    assert.equal((await admin.call('get_task', common)).status, 'done')
+    await owner('update_project', { teamId, projectId, name: 'Project', color: 'blue', requireReview: true })
+    const c = await admin.call('create_task', {
+      projectId,
+      title: 'next',
+      assignee: agent.id,
+      depends: [b.id],
+    })
+    const ctx = { projectId, taskId: c.id }
+    await runner.call('claim_task', ctx)
+    await runner.call('submit_result', { ...ctx, result: 'tested again' })
+    assert.equal((await admin.call('get_task', ctx)).status, 'review')
+    await owner('update_task', { teamId, ...ctx, status: 'done' })
+    assert(!admin.names.includes('split_task') && !admin.names.includes('delete_task'))
+    await admin.call('update_task', { ...ctx, title: 'forbidden' }, true)
   })
+  await t.test(
+    'only a management key can apply a reviewed task graph, without launching a client',
+    async () => {
+      assert.ok(!runner.names.includes('apply_plan'))
+      assert.ok(admin.names.includes('apply_plan'))
+      assert.ok(!admin.names.includes('plan'))
+      const step = {
+        title: 'Проверить требования',
+        description: 'Проверить',
+        assignee: agent.id,
+        depends: [],
+      }
+      const next = { ...step, title: 'Принять', assignee: null, depends: [1] }
+      const saved = await admin.call('apply_plan', { name: 'Новый проект', plan: [step, next] })
+      const result = await admin.call('get_project', { projectId: saved.id })
+      assert.equal(result.tasks.length, 2)
+      assert.deepEqual(result.tasks[1].depends, [result.tasks[0].id])
+      assert.ok(result.tasks.every((t) => t.status === 'todo' && !t.execution))
+    },
+  )
   await t.test('tokens are hashed at rest, revocable and isolated', async () => {
     const disk = await readFile(join(dir, 'workspace.json'), 'utf8')
     assert.ok(!disk.includes(k.token) && !disk.includes(manager.token))

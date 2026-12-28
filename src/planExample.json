@@ -1,0 +1,81 @@
+{
+  "goal": "Host a free Moon observation night in the courtyard for 20 neighbors next week. We have one telescope. We need registration, time slots and a backup plan for cloudy skies.",
+  "variants": [
+    {
+      "name": "Quick start",
+      "tasks": [
+        {
+          "title": "Choose a time and location",
+          "description": "Check when the Moon will be visible next week and find a spot with an open view. Record the date, start and end times, and meeting point.",
+          "role": "human",
+          "depends": []
+        },
+        {
+          "title": "Open free registration",
+          "description": "Send neighbors an invitation with the date, location and sign-up instructions. Confirm up to 20 people and put the rest on a waiting list.",
+          "role": "human",
+          "depends": [1]
+        },
+        {
+          "title": "Plan the queue and a cloudy-night activity",
+          "description": "Divide telescope time among 20 people and allow time for adjustments. Prepare a short Moon quiz and a message announcing a change of plans.",
+          "role": "ChatGPT",
+          "depends": [1]
+        },
+        {
+          "title": "Check the setup and host the event",
+          "description": "Compare the schedule with the guest list, test the telescope and check the clouds. Announce the program and host the gathering. Make sure everyone gets a turn at the telescope or joins the backup activity.",
+          "role": "human",
+          "depends": [2, 3]
+        }
+      ]
+    },
+    {
+      "name": "Full plan",
+      "tasks": [
+        {
+          "title": "Check lunar visibility and the courtyard",
+          "description": "Look up moonrise and moonset for the chosen night. Check sight lines and lighting along the paths. Pick a location and time window.",
+          "role": "human",
+          "depends": []
+        },
+        {
+          "title": "Set up registration and a waiting list",
+          "description": "Share an invitation with the location, date and registration deadline. Confirm up to 20 spots, start a waiting list and explain how to cancel.",
+          "role": "human",
+          "depends": [1]
+        },
+        {
+          "title": "Test the telescope on site",
+          "description": "Set up the telescope, check stability and focus, and time setup and changeovers. Choose a safe waiting area.",
+          "role": "human",
+          "depends": [1]
+        },
+        {
+          "title": "Prepare a program for cloudy skies",
+          "description": "Prepare a short talk on lunar craters and phases, a quiz and an answer key. List timing, materials, the weather threshold for switching plans and a message to guests.",
+          "role": "ChatGPT",
+          "depends": [1]
+        },
+        {
+          "title": "Schedule 20 turns at one telescope",
+          "description": "Use the test timings to allocate 20 slots. Allow time for changeovers, refocusing and late arrivals. Verify that all slots fit the observation window.",
+          "role": "ChatGPT",
+          "depends": [1, 3]
+        },
+        {
+          "title": "Confirm the queue and both programs",
+          "description": "The day before, confirm attendance, offer spare spots to the waiting list and send each guest their time. Gather backup materials and say when the weather decision will be announced.",
+          "role": "human",
+          "depends": [2, 4, 5]
+        },
+        {
+          "title": "Host the event and check participation",
+          "description": "Check visibility and announce the program. Take turns at the telescope or run the backup activity. Check everyone off the guest list and collect brief feedback.",
+          "role": "human",
+          "depends": [6]
+        }
+      ]
+    }
+  ]
+}

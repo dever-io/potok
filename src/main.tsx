@@ -1,7 +1,10 @@
-import { useState, useEffect, useRef } from 'react'
+import { FolderCode } from 'lucide-react'
+import { LanguageSwitch, useI18n } from './i18n'
+import { localizedWorkspace } from './localize'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Activity,
+  FileArchive,
   ArrowRight,
   CheckSquare,
   ChevronsUpDown,
@@ -11,18 +14,19 @@ import {
   Files,
   GalleryVerticalEnd,
   List,
+  Columns3,
   Menu,
+  PenLine,
   PanelLeft,
   Play,
   CalendarClock,
   Plus,
   Search,
+  Sparkles,
   Settings2,
   SlidersHorizontal,
-  Users,
   Workflow,
   X,
-  Ellipsis,
   Check,
   UserRoundPlus,
 } from 'lucide-react'
@@ -34,7 +38,6 @@ import {
   Empty,
   statuses,
   Badge,
-  mcp,
   type Status,
   type Data,
   type Task,
@@ -42,15 +45,20 @@ import {
   type Screen,
 } from './model'
 import Board from './Board'
+import { ProjectStartButton } from './Launch'
+import { ColorBoard } from './ColorBlocks'
 import { LiveBoard } from './LiveBoard'
 import Dialogs from './Dialogs'
 import '@fontsource-variable/manrope'
 import '@xyflow/react/dist/style.css'
 import './style.css'
+import './colorBlocks.css'
 
 const code = new URLSearchParams(location.hash.slice(1)).get('join')
 function Init() {
+  const { tr, lang, system } = useI18n()
   const [data, setData] = useState<Data>()
+  const workspace = useMemo(() => data && localizedWorkspace(data, lang), [data, lang])
   const [offline, setOffline] = useState(false)
   const [invite, setInvite] = useState<any>()
   const [error, fail] = useState('')
@@ -81,16 +89,19 @@ function Init() {
     }
     return () => stream.close()
   }, [data?.me.id])
-  if (data)
+  useEffect(() => {
+    if (!data) document.title = 'Flockwork · ' + tr('Workspace')
+  }, [data, tr])
+  if (workspace)
     return (
       <>
         {offline && (
           <div className="offline" role="status">
-            Связь с сервером потеряна. Восстанавливаем подключение…
+            {tr('Lost connection to the server. Reconnecting…')}
           </div>
         )}
         <Workspace
-          data={data}
+          data={workspace}
           setData={(d) => setData((old) => (old && old.revision >= d.revision ? old : d))}
         />
       </>
@@ -114,14 +125,15 @@ function Init() {
       >
         <div className="brand">
           <img src="/potok.svg" alt="" />
-          Поток
+          Flockwork
         </div>
+        <LanguageSwitch />
         {invite && (
           <>
-            <h2>Команда «{invite.team}»</h2>
+            <h2>{tr('Team “{team}”', { team: invite.team })}</h2>
             {!invite.me ? (
               <label>
-                Как вас зовут?
+                {tr('What’s your name?')}
                 <input
                   required
                   maxLength={60}
@@ -131,18 +143,20 @@ function Init() {
                 />
               </label>
             ) : (
-              <span>Вы вошли как {invite.me.name}</span>
+              <span>
+                {tr('Signed in as')} {invite.me.name}
+              </span>
             )}
             <button className="primary">
-              {invite.joined ? 'Открыть' : 'Присоединиться'}
+              {invite.joined ? tr('Open') : tr('Join team')}
               <ArrowRight />
             </button>
           </>
         )}
         {error && (
           <>
-            <p>{error}</p>
-            {code && <a href="/">В рабочее пространство</a>}
+            <p>{system(error)}</p>
+            {code && <a href="/">{tr('Go to workspace')}</a>}
           </>
         )}
       </form>
@@ -151,6 +165,7 @@ function Init() {
 }
 
 function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }) {
+  const { tr, system } = useI18n()
   const [group, switchGroup] = useState(localStorage.getItem('team'))
   const team = data.teams.find((t) => t.id === group) || data.teams[0]
   const [pid, switchProject] = useState(localStorage.getItem(team?.id || ''))
@@ -161,8 +176,33 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
   useEffect(() => {
     if (!data.canLaunch) return
     const receive = () => {
-      if (location.hash === '#experiments' || location.hash === '#import') {
-        show({ type: location.hash === '#experiments' ? 'experiments' : 'import' })
+      const screen = location.hash.slice(1)
+      if (screen === 'skills-demo') {
+        show({ type: 'chat-plan', action: 'example' })
+        history.replaceState(null, '', '/')
+        return
+      }
+      if (screen === 'specialists') {
+        show({ type: 'agent' })
+        history.replaceState(null, '', '/')
+        return
+      }
+      if (screen === 'plan-demo') {
+        show({ type: 'plan', action: 'example' })
+        history.replaceState(null, '', '/')
+        return
+      }
+      if (
+        screen === 'pipeline' ||
+        screen === 'results' ||
+        screen === 'experiments' ||
+        screen === 'import' ||
+        screen === 'online-skills' ||
+        screen === 'chat-plan' ||
+        screen === 'chat-preview' ||
+        screen === 'plan'
+      ) {
+        show({ type: screen })
         history.replaceState(null, '', '/')
         return
       }
@@ -213,7 +253,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
     query.addEventListener('change', update)
     return () => query.removeEventListener('change', update)
   }, [])
-  const [view, setView] = useState<'map' | 'list'>('map')
+  const [view, setView] = useState<'blocks' | 'map' | 'list'>('blocks')
   const [filter, showFilter] = useState(false)
   const [status, setStatus] = useState<Status | ''>('')
   const [assigned, setAssigned] = useState('')
@@ -249,6 +289,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
   async function run(action: string, args: Record<string, unknown> = {}) {
     try {
       const r = await request(action, { teamId: team.id, ...args })
+      if (action === 'apply_plan') setView('blocks')
       setData(r.data)
       return r.value
     } catch (e: any) {
@@ -269,26 +310,30 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
       }
       if (
         !dialog &&
+        !watch &&
+        data.canLaunch &&
         !e.metaKey &&
         !e.ctrlKey &&
         e.code === 'KeyN' &&
         !(e.target instanceof HTMLInputElement)
       ) {
         e.preventDefault()
-        open('new')
+        open('revise')
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [dialog])
+  }, [dialog, watch])
   useEffect(() => {
-    document.title = (project?.name || 'Команды') + ' · Поток'
-  }, [project?.name])
+    document.title = (project?.name || tr('Teams')) + ' · Flockwork'
+  }, [project?.name, tr])
   if (!team)
     return (
       <div className="intro">
         <div className="modal stack">
-          <h2>У вас нет команд</h2>Откройте новое приглашение для доступа к проектам.
+          <LanguageSwitch />
+          <h2>{tr('You have no teams')}</h2>
+          {tr('Open a new invitation to access projects.')}
         </div>
       </div>
     )
@@ -311,6 +356,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
   return (
     <AppContext.Provider
       value={{
+        readyProviders: Object.keys(localClients).filter((key) => localClients[key].state === 'ready'),
         data,
         team,
         project,
@@ -331,8 +377,8 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
         <aside>
           <div className="brand">
             <img src="/potok.svg" alt="" />
-            Поток
-            <button className="icon" title="Скрыть меню" onClick={() => setSide(false)}>
+            Flockwork
+            <button className="icon" title={tr('Hide menu')} onClick={() => setSide(false)}>
               <PanelLeft />
             </button>
           </div>
@@ -346,33 +392,33 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
           <nav>
             <button onClick={() => open('search')}>
               <Search />
-              Поиск<kbd>⌘ K</kbd>
+              {tr('Search')}
+              <kbd>⌘ K</kbd>
             </button>
             <button onClick={() => open('mine')}>
               <CheckSquare />
-              Мои задачи{mine > 0 && <small>{mine}</small>}
+              {tr('My tasks')}
+              {mine > 0 && <small>{mine}</small>}
             </button>
-            <button onClick={() => open('team')}>
-              <Users />
-              Команда
-            </button>
-            <button onClick={() => open('activity')}>
-              <Activity />
-              Активность
-            </button>
+            {data.canLaunch && (
+              <button onClick={() => open('results')}>
+                <FileArchive />
+                {tr('Results')}
+              </button>
+            )}
             <h3>
-              Проекты
+              {tr('Projects')}
               {data.canLaunch && (
                 <button
-                  title="Импорт проекта"
-                  aria-label="Импорт проекта"
+                  title={tr('Import project')}
+                  aria-label={tr('Import project')}
                   style={{ marginLeft: 'auto' }}
                   onClick={() => open('import')}
                 >
                   <FolderInput />
                 </button>
               )}
-              <button title="Создать проект" onClick={() => open('addProject')}>
+              <button title={tr('Create project')} onClick={() => open('addProject')}>
                 <Plus />
               </button>
             </h3>
@@ -387,8 +433,8 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
               </button>
             ))}
             <h3>
-              Агенты
-              <button title="Добавить агента" onClick={() => open('agent')}>
+              {tr('Agents')}
+              <button title={tr('Add agent')} onClick={() => open('agent')}>
                 <Plus />
               </button>
             </h3>
@@ -401,14 +447,14 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                   who(a.owner)?.name +
                   ' · ' +
                   (data.canLaunch && a.owner === me.id
-                    ? localClients[a.provider]?.detail || 'Проверяем вход'
+                    ? system(localClients[a.provider]?.detail) || tr('Checking sign-in')
                     : a.demo
-                      ? 'Демо'
+                      ? tr('Demo')
                       : a.lastSeen
-                        ? 'Есть обращения MCP'
+                        ? tr('MCP activity')
                         : a.configured
-                          ? 'Ожидает подключения'
-                          : 'Не подключён')
+                          ? tr('Waiting for connection')
+                          : tr('Not connected'))
                 }
                 onClick={() => open('agent', { id: a.id })}
               >
@@ -430,62 +476,74 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
             {!team.agents.length && (
               <button onClick={() => open('agent')}>
                 <Plus />
-                Подключить агента
+                {tr('Connect an agent')}
               </button>
             )}
           </nav>
           <div className="bottom">
-            <button onClick={() => open('mcp')}>
-              <img src={mcp} width="19" alt="" />
-              MCP-сервер
-            </button>
-            <button onClick={() => open('settings')}>
-              <Settings2 />
-              Настройки
-            </button>
-            <button className="profile" onClick={() => open('settings')}>
+            <LanguageSwitch />
+            <button
+              className="profile"
+              title={tr('Settings')}
+              aria-label={tr('Settings')}
+              onClick={() => open('settings')}
+            >
               <Avatar item={me} size={33} />
               <span className="truncate">{me.name}</span>
-              <Ellipsis />
+              <Settings2 />
             </button>
           </div>
         </aside>
         <div className="main">
           <header className="top">
-            <button className="icon toggle" title="Открыть меню" onClick={() => setSide(true)}>
+            <button className="icon toggle" title={tr('Open menu')} onClick={() => setSide(true)}>
               <Menu />
             </button>
             <button className="title" onClick={() => open('project')}>
+              {data.workfolders?.[project.id] && (
+                <FolderCode size={17} aria-label={tr('Local development')} />
+              )}
               <span className="truncate">{project.name}</span>
               <ChevronDown size={17} />
             </button>
             {team.demo && (
-              <span className="demo" title="Пример с демонстрационными задачами и участниками">
-                Демо
+              <span className="demo" title={tr('Sample workspace with demo tasks and members')}>
+                {tr('Demo')}
               </span>
             )}
             <div className="spacer" />
-            {data.fileProjects?.includes(project.id) && (
+            {data.canLaunch && !watched && (
+              <button
+                className="secondary flow-toggle plan-action"
+                title={tr('AI planner')}
+                aria-label={tr('AI planner')}
+                onClick={() => open('plan')}
+              >
+                <Sparkles />
+                <span>{tr('AI planner')}</span>
+              </button>
+            )}
+            {!watched && data.fileProjects?.includes(project.id) && (
               <button
                 className="secondary flow-toggle"
-                title="Файлы проекта"
-                aria-label="Файлы проекта"
+                title={tr('Project files')}
+                aria-label={tr('Project files')}
                 onClick={() => open('files')}
               >
                 <Files />
-                <span>Файлы</span>
+                <span>{tr('Files')}</span>
               </button>
             )}
             {data.canLaunch && (
               <button
                 className={'secondary flow-toggle ' + (running?.state || '')}
-                title="Пайплайн"
-                aria-label="Пайплайн"
+                title={tr('Pipeline')}
+                aria-label={tr('Pipeline')}
                 onClick={() => open('pipeline', watched ? { id: watched.id } : {})}
               >
                 {flow?.schedule?.enabled ? <CalendarClock /> : <Play />}
                 <span>
-                  Пайплайн
+                  {tr('Pipeline')}
                   {running
                     ? ' · ' + running.done + '/' + running.total
                     : flow?.schedule?.enabled
@@ -494,19 +552,30 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                 </span>
               </button>
             )}
-            <button className="faces" title="Участники команды" onClick={() => open('team')}>
-              {team.members.slice(0, 4).map((p) => (
-                <Avatar item={p} key={p.id} size={33} />
-              ))}
-              {team.members.length > 4 && <span>+{team.members.length - 4}</span>}
-            </button>
-            <button className="invite" title="Пригласить участника" onClick={() => open('invite')}>
-              <UserRoundPlus size={17} />
-            </button>
-            <span className="divider" />
-            <button className="primary new" title="Новая задача (N)" onClick={() => open('new')}>
-              <Plus /> <span>Новая задача</span>
-            </button>
+            {!watched && (
+              <>
+                <button className="faces" title={tr('Team members')} onClick={() => open('team')}>
+                  {team.members.slice(0, 2).map((p) => (
+                    <Avatar item={p} key={p.id} size={30} />
+                  ))}
+                  {team.members.length > 2 && <span>+{team.members.length - 2}</span>}
+                </button>
+                <button className="invite" title={tr('Invite member')} onClick={() => open('invite')}>
+                  <UserRoundPlus size={17} />
+                </button>
+                <span className="divider" />
+                {data.canLaunch && (
+                  <button
+                    className="primary new"
+                    aria-label={tr('Edit project')}
+                    title={tr('Edit project') + ' (N)'}
+                    onClick={() => open('revise')}
+                  >
+                    <PenLine /> <span>{tr('Edit project')}</span>
+                  </button>
+                )}
+              </>
+            )}
           </header>
           {watched ? (
             <LiveBoard key={watched.id} summary={watched} back={() => setWatch('')} />
@@ -514,22 +583,40 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
             <div className={'content ' + view}>
               <div className="actions">
                 <div className="panel tabs">
-                  <button className={view === 'map' ? 'on' : ''} onClick={() => setView('map')}>
-                    <Workflow />
-                    Схема
+                  <button
+                    className={view === 'blocks' ? 'on' : ''}
+                    onClick={() => setView('blocks')}
+                    aria-label={tr('Board')}
+                  >
+                    <Columns3 />
+                    <span>{tr('Board')}</span>
                   </button>
-                  <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>
+                  <button
+                    className={view === 'map' ? 'on' : ''}
+                    onClick={() => setView('map')}
+                    aria-label={tr('Connections')}
+                    title={tr('Connections')}
+                  >
+                    <Workflow />
+                    <span>{tr('Connections')}</span>
+                  </button>
+                  <button
+                    className={view === 'list' ? 'on' : ''}
+                    onClick={() => setView('list')}
+                    aria-label={tr('List')}
+                    title={tr('List')}
+                  >
                     <List />
-                    Список
+                    <span>{tr('List')}</span>
                   </button>
                 </div>
                 <button
                   className={'panel filter' + (isFilter ? ' active' : '')}
                   onClick={() => showFilter(!filter)}
-                  title="Фильтр"
+                  title={tr('Filter')}
                 >
                   <SlidersHorizontal />
-                  <span>Фильтр</span>
+                  <span>{tr('Filter')}</span>
                   {isFilter && <b>{+!!status + +!!assigned}</b>}
                 </button>
                 {filter && (
@@ -537,20 +624,20 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                     <div className="outside" onClick={() => showFilter(false)} />
                     <div className="popup stack">
                       <label>
-                        Статус
+                        {tr('Status')}
                         <select value={status} onChange={(e) => setStatus(e.target.value as Status)}>
-                          <option value="">Все статусы</option>
+                          <option value="">{tr('All statuses')}</option>
                           {Object.entries(statuses).map(([k, v]) => (
                             <option key={k} value={k}>
-                              {v}
+                              {tr(v)}
                             </option>
                           ))}
                         </select>
                       </label>
                       <label>
-                        Исполнитель
+                        {tr('Assignee')}
                         <select value={assigned} onChange={(e) => setAssigned(e.target.value)}>
-                          <option value="">Все исполнители</option>
+                          <option value="">{tr('All assignees')}</option>
                           {[...team.members, ...team.agents].map((m) => (
                             <option key={m.id} value={m.id}>
                               {m.name}
@@ -560,17 +647,18 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                       </label>
                       <div className="row">
                         <button className="secondary" onClick={reset}>
-                          Сбросить
+                          {tr('Reset')}
                         </button>
                         <button className="primary" onClick={() => showFilter(false)}>
                           <Check />
-                          Готово
+                          {tr('Done')}
                         </button>
                       </div>
                     </div>
                   </>
                 )}
                 <div className="spacer" />
+                {data.canLaunch && <ProjectStartButton />}
                 <div className="counter">
                   <div
                     className="ring"
@@ -582,11 +670,13 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                     }}
                   />
                   <span>
-                    {done} из {project.tasks.length} <span>готово</span>
+                    {done} {tr('of')} {project.tasks.length} <span>{tr('done')}</span>
                   </span>
                 </div>
               </div>
-              {view === 'map' ? (
+              {view === 'blocks' ? (
+                <ColorBoard key={project.id} tasks={tasks} isFilter={isFilter} />
+              ) : view === 'map' ? (
                 <Board key={project.id} tasks={tasks} fitKey={fitKey} isFilter={isFilter} />
               ) : (
                 <div className="listview">
@@ -602,11 +692,18 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
               )}
               {!tasks.length && (isFilter || !project.notes.length || view === 'list') && (
                 <div className="blank">
-                  <Empty>{isFilter ? 'По фильтру задач нет' : 'Создайте первую задачу проекта'}</Empty>
-                  <button className="secondary" onClick={() => (isFilter ? reset() : open('new'))}>
-                    {isFilter ? <X /> : <Plus />}
-                    {isFilter ? 'Сбросить фильтр' : 'Новая задача'}
-                  </button>
+                  <Empty>{isFilter ? tr('No tasks match your filters') : tr('Create your first task')}</Empty>
+                  {!isFilter && data.canLaunch && (
+                    <button className="primary start-plan" onClick={() => open('plan')}>
+                      <Sparkles /> {tr('Plan with AI')}
+                    </button>
+                  )}
+                  {(isFilter || data.canLaunch) && (
+                    <button className="secondary" onClick={() => (isFilter ? reset() : open('revise'))}>
+                      {isFilter ? <X /> : <Plus />}
+                      {isFilter ? tr('Clear filters') : tr('Edit project')}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

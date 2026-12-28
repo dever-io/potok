@@ -39,7 +39,7 @@ export function commit(action, notify = true) {
 }
 
 export function project(name, color = 'blue') {
-  return { id: id(), name, color, tasks: [], notes: [] }
+  return { id: id(), name, color, requireReview: false, tasks: [], notes: [] }
 }
 
 export function team(owner, name, first) {
@@ -69,12 +69,13 @@ export function log(group, actor, text, item, taskId) {
 }
 
 export function demo(state, user) {
-  const group = team(user.id, 'Orbit Studio', 'Запуск сайта')
+  const group = team(user.id, 'Orbit Studio', 'Website launch')
   group.demo = true
+  group.demoVersion = 1
   const people = [
-    ['Анна Смирнова', 44],
-    ['Михаил Орлов', 11],
-    ['София Белова', 68],
+    ['Anna Smirnova', 44],
+    ['Mikhail Orlov', 11],
+    ['Sofia Belova', 68],
   ].map(([name, photo]) => ({ id: id(), name, photo, demo: true }))
   state.users.push(...people)
   group.members.push(...people.map((p) => p.id))
@@ -89,42 +90,42 @@ export function demo(state, user) {
   const [anna, mike, sofia] = people
   const p = group.projects[0]
   const a = task(
-    'Бриф проекта',
+    'Project brief',
     gpt.id,
     0,
     218,
-    'Собрать цели, аудиторию и основные требования к сайту студии.',
+    'Gather the goals, audience and key requirements for the studio website.',
   )
   const b = task(
-    'Анализ конкурентов',
+    'Competitor analysis',
     grok.id,
     386,
     0,
-    'Сравнить позиционирование и структуру сайтов трёх студий.',
+    'Compare how three studios position themselves and structure their websites.',
     [a.id],
   )
   const c = task(
-    'Тексты для сайта',
+    'Website copy',
     claude.id,
     386,
     218,
-    'Написать заголовок, подзаголовок, блок об услугах и призыв к действию.',
+    'Write a headline, subheading, services section and call to action.',
     [a.id],
   )
   const d = task(
-    'Дизайн макетов',
+    'Design mockups',
     anna.id,
     386,
     436,
-    'Подготовить макеты главной для мобильных устройств и десктопа.',
+    'Prepare mobile and desktop mockups for the homepage.',
     [a.id],
   )
   const e = task(
-    'Вёрстка сайта',
+    'Build the website',
     user.id,
     772,
     218,
-    'Сверстать адаптивную главную страницу и проверить в браузерах.',
+    'Build a responsive homepage and test it across browsers.',
     [b.id, c.id, d.id],
   )
   const message = (actor, text, minutes) => ({ id: id(), actor, text, at: Date.now() - minutes * 60000 })
@@ -132,45 +133,52 @@ export function demo(state, user) {
     status: 'done',
     progress: 100,
     result:
-      'Цель — заявки на разработку. Целевая аудитория — основатели стартапов. Структура — услуги, кейсы и заявка.',
+      'The goal is to get project inquiries from startup founders. Include services, case studies and a contact form.',
     comments: [
-      message(user.id, 'Добавим акцент на проекты для стартапов.', 142),
-      message(gpt.id, 'Готово, обновил аудиторию и структуру.', 128),
+      message(user.id, 'Let’s highlight our work with startups.', 142),
+      message(gpt.id, 'Done. I updated the audience and structure.', 128),
     ],
   })
   Object.assign(b, {
     status: 'done',
     progress: 100,
     result:
-      'У конкурентов преобладает галерея работ. Стоит показать измеримые результаты проектов и короткую форму заявки.',
-    comments: [message(sofia.id, 'Предлагаю добавить цифры в каждый кейс.', 74)],
+      'Competitors mostly show galleries of past work. We could show measurable outcomes and add a short inquiry form.',
+    comments: [message(sofia.id, 'Let’s include numbers in each case study.', 74)],
   })
   Object.assign(c, {
     status: 'running',
     progress: 65,
     comments: [
-      message(mike.id, 'На первом экране — короткий заголовок.', 60),
-      message(user.id, 'Давай без сложных терминов.', 33),
-      message(claude.id, 'Подготовил два варианта. Работаю над блоком услуг.', 12),
+      message(mike.id, 'Keep the opening headline short.', 60),
+      message(user.id, 'Let’s keep the wording simple.', 33),
+      message(claude.id, 'I’ve drafted two versions. I’m working on the services section now.', 12),
     ],
   })
   Object.assign(d, {
     status: 'review',
     progress: 100,
     result:
-      'Готовы два варианта первого экрана и адаптивная сетка. Предлагаю выбрать вариант с крупным заголовком.',
+      'Two hero designs and a responsive grid are ready. I recommend the version with the larger headline.',
     comments: [
-      message(anna.id, 'Готово к просмотру!', 16),
-      message(mike.id, 'Посмотрю мобильную версию.', 8),
+      message(anna.id, 'Ready for review!', 16),
+      message(mike.id, 'I’ll check the mobile version.', 8),
     ],
   })
   p.tasks.push(a, b, c, d, e)
-  const design = project('Дизайн-система', 'purple')
-  design.tasks.push(task('Цвета и типографика', anna.id, 0, 0))
-  design.tasks.push(task('Собрать компоненты', user.id, 386, 0, '', [design.tasks[0].id]))
-  const promo = project('Маркетинг', 'orange')
-  promo.tasks.push(task('Контент-план', sofia.id, 0, 0))
+  const design = project('Design system', 'purple')
+  design.tasks.push(task('Colors and typography', anna.id, 0, 0))
+  design.tasks.push(task('Build components', user.id, 386, 0, '', [design.tasks[0].id]))
+  const promo = project('Marketing', 'orange')
+  promo.tasks.push(task('Content calendar', sofia.id, 0, 0))
   group.projects.push(design, promo)
+  for (const item of group.projects) {
+    item.demo = true
+    for (const card of item.tasks) {
+      card.demo = true
+      for (const comment of card.comments) comment.demo = true
+    }
+  }
   for (const [item, what, minutes] of [
     [a, 'Завершена', 128],
     [b, 'Завершена', 78],
@@ -208,7 +216,7 @@ export function newSession(existing, name, code, local) {
     check(local || invite, 'Откройте ссылку-приглашение от участника команды.', 403)
     let user = state.users.find((u) => u.id === existing)
     if (!user) {
-      user = { id: id(), name: name || 'Я', ...(!invite && { photo: 32 }) }
+      user = { id: id(), name: name || 'Me', ...(!invite && { photo: 32, defaultName: true }) }
       state.users.push(user)
       if (!invite) demo(state, user)
     }

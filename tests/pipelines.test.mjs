@@ -25,6 +25,33 @@ test('personal pipelines', async (t) => {
   const userId = me.id,
     teamId = team.id,
     auth = { userId, device: true }
+  const edit = async (projectId, change) => {
+    const { revise, applyRevision } = await import('../server/revisions.mjs')
+    const get = () => store.db.teams[0].projects.find((p) => p.id === projectId)
+    const req = {
+      ...auth,
+      protocol: 'http',
+      get: (k) => (k === 'origin' ? 'http://localhost' : 'localhost'),
+      body: {
+        projectId,
+        teamId,
+        provider: 'ChatGPT',
+        confirmed: true,
+        goal: JSON.stringify([{ block: 'A', ...change }]),
+        versions: get().tasks.map((t) => [t.id, t.version]),
+      },
+    }
+    let ticket
+    await revise(req, {
+      once() {},
+      off() {},
+      json(data) {
+        ticket = data.ticket
+      },
+    })
+    applyRevision({ ...req, body: { teamId, projectId, ticket } })
+    return get().tasks[0]
+  }
   const create = (name) => mutate('create_project', { teamId, name, color: 'purple' }, auth).id
   const make = (projectId, title, depends = [], assignee = team.agents[0].id) =>
     mutate('create_task', { teamId, projectId, assignee, title, depends }, auth)
@@ -98,6 +125,32 @@ test('personal pipelines', async (t) => {
     await answer(-1, 'Проверено')
     assert.equal(view().state, 'done')
   })
+  await t.test('a plan keeps skill hints per step and recomputes them after a task edit', async () => {
+    const assignee = team.agents[0].id
+    const plan = ['writer', 'analyst'].map((skill, index) => ({
+      title: 'Этап ' + (index + 1),
+      assignee,
+      skill,
+      description: 'Из брифа',
+      depends: index ? [1] : [],
+    }))
+    const projectId = mutate('apply_plan', { teamId, name: 'Auto', plan }, auth).id
+    const preview = await action(projectId, 'preview')
+    assert.deepEqual(
+      preview.plan.steps.map((s) => s.skill),
+      ['writer', 'analyst'],
+    )
+    const { id: runId } = await action(projectId, 'start', { digest: preview.digest })
+    const view = () => runView(userId, runId)
+    await until(() => view().state === 'done')
+    assert.deepEqual(
+      view().tasks.map((t) => t.execution.skills),
+      [['writer'], ['analyst']],
+    )
+    const edited = await edit(projectId, { title: 'Перевести текст' })
+    assert.equal(edited.skill, undefined)
+    assert.equal((await action(projectId, 'preview')).plan.steps[0].skill, undefined)
+  })
   await t.test('daily DAG, exactly once, private hook, no replays or edited instructions', async () => {
     const projectId = create('Daily')
     const call = (name, args) => action(projectId, name, args)
@@ -134,7 +187,7 @@ test('personal pipelines', async (t) => {
     assert.ok(!raw.includes(hook.token) && !raw.includes('private-path'))
     const shared = await call('export', { digest })
     assert.doesNotMatch(JSON.stringify(shared), /receiver.test|private-path|secret-value|schedule|result/)
-    mutate('update_task', { projectId, teamId, taskId: first.id, description: 'Edited' }, auth)
+    await edit(projectId, { description: 'Edited' })
     tick(future(2))
     assert.equal(get(projectId).schedule.enabled, false)
     assert.equal(get(projectId).runs.length, 1)
@@ -154,7 +207,7 @@ test('personal pipelines', async (t) => {
     assert.equal(runs.length, 1)
     const runId = runs[0].id
     assert.match(runView(userId, runId).tasks[0].execution.stage, /Лимит/)
-    mutate('update_task', { teamId, projectId, taskId: first.id, title: 'Changed' }, auth)
+    await edit(projectId, { title: 'Changed' })
     const copy = await call('export', { sourceId: runId, digest })
     assert.equal(copy.plan.steps[0].title, 'fail')
     const file = { format: 'potok-results-1', digest, ticket: copy.ticket, results: ['Reply'] }

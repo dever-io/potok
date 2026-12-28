@@ -1,10 +1,14 @@
-import { LiveTime } from './Launch'
-import { arrange } from './layout.js'
+import { useFlowLabels } from './flowLabels'
+import { useI18n } from './i18n'
+import { LiveTime, runMessage } from './Launch'
+import { dependency, kindOf, linkColors } from './diagram'
+import { arrange, blockLabel } from './layout.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow,
   ReactFlowProvider,
   BaseEdge,
+  MarkerType,
   Handle,
   Position,
   Background,
@@ -18,7 +22,6 @@ import {
   type Edge,
 } from '@xyflow/react'
 import {
-  Ellipsis,
   CircleAlert,
   Clock3,
   CircleStop,
@@ -28,13 +31,13 @@ import {
   Minus,
   MousePointer2,
   Plus,
-  SquarePlus,
   StickyNote,
   Workflow,
   Map as MapIcon,
   LockKeyhole,
 } from 'lucide-react'
-import { Avatar, Badge, isBlocked, useApp, type Note, type Task, type Point } from './model'
+import { SkillBadge } from './SkillBadge'
+import { Avatar, Badge, isAgent, isBlocked, useApp, type Note, type Task, type Point } from './model'
 
 const W = 268,
   H = 148
@@ -43,48 +46,40 @@ type CardNode = Node<
     task?: Task
     note?: Note
     portrait?: boolean
+    lines?: number
     reverse?: boolean
-    inlet?: 'live' | 'pending'
-    outlet?: 'live' | 'pending'
   },
   'card'
 >
 function Card({ data }: NodeProps<CardNode>) {
-  const { who, open, project, tracking } = useApp()
+  const { system, tr } = useI18n()
+  const { who, project } = useApp()
   if (data.note) return <div className="note">{data.note.text}</div>
   const t = data.task!
   const person = who(t.assignee)
   const job = t.execution
   return (
     <>
-      <Handle
-        type="target"
-        position={data.reverse ? Position.Right : Position.Left}
-        className={data.inlet || ''}
-        title="Входящая связь"
-      />
-      <article className={'taskcard ' + t.status + (job?.state === 'failed' ? ' failed' : '')}>
+      <Handle type="target" position={data.reverse ? Position.Right : Position.Left} />
+      <article
+        data-kind={kindOf(t, person)}
+        className={'taskcard ' + t.status + (job?.state === 'failed' ? ' failed' : '')}
+      >
         <div className="identity">
           <Avatar item={person} size={32} />
-          <span className="truncate">{person?.name || 'Без исполнителя'}</span>
-          <button
-            className="icon nodrag"
-            aria-label={'Действия · ' + t.title}
-            onClick={(e) => {
-              e.stopPropagation()
-              open('task', { id: t.id })
-            }}
-          >
-            <Ellipsis />
-          </button>
+          <span className="truncate">{person?.name || tr('Unassigned')}</span>
+          {isAgent(person) && <SkillBadge task={t} agent={person} compact />}
+          <span className="block-code">{blockLabel(project.tasks.findIndex((r) => r.id === t.id))}</span>
         </div>
-        <strong title={t.title}>{t.title}</strong>
+        <strong style={{ WebkitLineClamp: data.lines }} title={t.title}>
+          {t.title}
+        </strong>
         {job?.state === 'running' ? (
           <div className="stage-line">
             <span className="pulse-line" />
             <small className="truncate">
-              {job.stage}
-              {job.chars ? ' · ' + job.chars + ' зн.' : ''}
+              {system(job.stage)}
+              {job.chars ? ' · ' + job.chars + ' ' + tr('chars') : ''}
             </small>
           </div>
         ) : (
@@ -99,19 +94,19 @@ function Card({ data }: NodeProps<CardNode>) {
         )}
         <footer>
           {job?.state === 'failed' ? (
-            <span className="badge failed" title={job.stage}>
+            <span className="badge failed" title={system(runMessage(job.stage))}>
               <CircleAlert size={15} />
-              Ошибка
+              {tr('Error')}
             </span>
           ) : job?.state === 'stopped' ? (
             <span className="badge todo">
               <CircleStop size={15} />
-              Остановлено
+              {tr('Stopped')}
             </span>
           ) : job?.state === 'queued' ? (
             <span className="badge running queued">
               <Clock3 size={15} />
-              {isBlocked(t, project) ? 'Ждёт этапы' : 'Запланировано'}
+              {isBlocked(t, project) ? tr('Waiting on steps') : tr('Scheduled')}
             </span>
           ) : (
             <Badge status={t.status} />
@@ -127,69 +122,41 @@ function Card({ data }: NodeProps<CardNode>) {
           )}
         </footer>
       </article>
-      <Handle
-        type="source"
-        position={data.reverse ? Position.Left : Position.Right}
-        className={data.outlet || ''}
-        title="Перетащите к следующей задаче"
-      />
-      {!tracking && !data.outlet && (
-        <button
-          className="extend nodrag"
-          title="Добавить следующий этап"
-          onClick={(e) => {
-            e.stopPropagation()
-            open('new', { source: t.id })
-          }}
-        >
-          <Plus size={16} />
-        </button>
-      )}
+      <Handle type="source" position={data.reverse ? Position.Left : Position.Right} />
     </>
   )
 }
 
-function Link({ id, sourceX: x, sourceY: y, targetX: u, targetY: v, data }: EdgeProps) {
-  const delta = Math.max(55, (u - x) * 0.55)
-  const offset = data?.left ? -36 : 36
-  const lane = x + offset
-  const mobilePath =
-    'M ' +
-    x +
-    ' ' +
-    y +
-    ' Q ' +
-    lane +
-    ' ' +
-    y +
-    ' ' +
-    lane +
-    ' ' +
-    (y + 32) +
-    ' L ' +
-    lane +
-    ' ' +
-    (v - 32) +
-    ' Q ' +
-    lane +
-    ' ' +
-    v +
-    ' ' +
-    u +
-    ' ' +
-    v
+function Link({ id, sourceX: x, sourceY: y, targetX: u, targetY: v, data, markerEnd, style }: EdgeProps) {
+  const left = data?.left ? -1 : 1
+  const end = data?.endLeft ? -1 : 1
+  y += Number(data?.fromOffset)
+  v += Number(data?.toOffset)
+  u += end * 4
+  const lane = x + left * Number(data?.lane ?? 22)
+  const delta = Math.max(48, (u - x) * 0.48)
+  const gapY = Number(data?.gapY)
+  const via = Number(data?.via)
   const path = data?.portrait
-    ? mobilePath
-    : u >= x + 10
-      ? 'M ' + x + ' ' + y + ' C ' + (x + delta) + ' ' + y + ' ' + (u - delta) + ' ' + v + ' ' + u + ' ' + v
-      : 'M ' + x + ' ' + y + ' C ' + (x + 140) + ' ' + y + ' ' + (u - 140) + ' ' + v + ' ' + u + ' ' + v
-  const live = !!data?.live
+    ? left === end
+      ? `M${x} ${y} Q${lane} ${y} ${lane} ${y + 26} V${v - 26} Q${lane} ${v} ${u} ${v}`
+      : `M${x} ${y} Q${lane} ${y} ${lane} ${y + 26} V${gapY - 10} Q${lane} ${gapY} ${x} ${gapY} H${u} Q${u + end * 25} ${gapY} ${u + end * 25} ${gapY + 10} V${v - 26} Q${u + end * 25} ${v} ${u} ${v}`
+    : Number.isFinite(via)
+      ? `M${x} ${y} C${x + 50} ${y} ${x + 24} ${via} ${x + 78} ${via} H${u - 78} C${u - 24} ${via} ${u - 50} ${v} ${u} ${v}`
+      : `M${x} ${y} C${x + delta} ${y} ${u - delta} ${v} ${u} ${v}`
   return (
-    <g className={'link ' + (live ? 'live' : 'pending')}>
-      <BaseEdge id={id} path={path} interactionWidth={22} />
-      {live && (
+    <g className={'link ' + data?.state} opacity={style?.opacity}>
+      <BaseEdge
+        id={id}
+        path={path}
+        markerEnd={markerEnd}
+        style={{ ...style, opacity: 1 }}
+        interactionWidth={16}
+      />
+      <circle cx={x} cy={y} r={3.6} stroke={style?.stroke} strokeWidth={2} fill="white" />
+      {data?.state === 'running' && (
         <circle className="signal" r={3.5}>
-          <animateMotion path={path} dur={Math.abs(v - y) > 40 ? '4.5s' : '2.8s'} repeatCount="indefinite" />
+          <animateMotion path={path} dur="3s" repeatCount="indefinite" />
         </circle>
       )}
     </g>
@@ -209,24 +176,30 @@ function Controls({
   setHand: (v: boolean) => void
   center: () => Point
 }) {
+  const { tr } = useI18n()
   const { open, run, project, fit: reframe, toast, tracking } = useApp()
   const { zoomIn, zoomOut, zoomTo } = useReactFlow()
   const { zoom } = useViewport()
-  const [map, showMap] = useState(true)
+  const [mapChoice, showMap] = useState(() => localStorage.getItem('potok-minimap'))
+  const map = mapChoice === null ? project.tasks.length > 9 : mapChoice === 'on'
   return (
     <>
       <div className="panel zoom">
-        <button title="Уменьшить" onClick={() => zoomOut({ duration: 180 })}>
+        <button title={tr('Zoom out')} onClick={() => zoomOut({ duration: 180 })}>
           <Minus />
         </button>
-        <button className="percentage" title="Масштаб 100%" onClick={() => zoomTo(1, { duration: 180 })}>
+        <button
+          className="percentage"
+          title={tr('Zoom to 100%')}
+          onClick={() => zoomTo(1, { duration: 180 })}
+        >
           {Math.round(zoom * 100)}%
         </button>
-        <button title="Увеличить" onClick={() => zoomIn({ duration: 180 })}>
+        <button title={tr('Zoom in')} onClick={() => zoomIn({ duration: 180 })}>
           <Plus />
         </button>
         <span className="divider" />
-        <button title="Показать всю схему" onClick={fit}>
+        <button title={tr('Fit to view')} onClick={fit}>
           <Maximize />
         </button>
       </div>
@@ -234,28 +207,26 @@ function Controls({
         <div className="panel tools">
           <button
             className={!hand ? 'on' : ''}
-            title="Выделение и перемещение задач"
+            title={tr('Select and move tasks')}
             onClick={() => setHand(false)}
           >
             <MousePointer2 fill={!hand ? 'currentColor' : 'none'} />
           </button>
-          <button className={hand ? 'on' : ''} title="Перемещение холста" onClick={() => setHand(true)}>
+          <button className={hand ? 'on' : ''} title={tr('Pan canvas')} onClick={() => setHand(true)}>
             <Hand />
           </button>
           <span className="divider" />
-          <button title="Добавить задачу" onClick={() => open('new')}>
-            <SquarePlus />
-          </button>
-          <button title="Добавить заметку" onClick={() => open('note', { position: center() })}>
+          <button title={tr('Add note')} onClick={() => open('note', { position: center() })}>
             <StickyNote />
           </button>
           <button
-            title="Упорядочить схему"
+            className="arrange"
+            title={tr('Arrange tasks')}
             onClick={async () => {
-              if (!project.tasks.length) return toast('Сначала добавьте задачи')
+              if (!project.tasks.length) return toast(tr('Add tasks first'))
               await run('arrange_tasks', { projectId: project.id })
               reframe()
-              toast('Задачи упорядочены по зависимостям')
+              toast(tr('Tasks arranged by dependency'))
             }}
           >
             <Workflow />
@@ -278,9 +249,14 @@ function Controls({
         />
       )}
       <button
-        title={map ? 'Скрыть мини-карту' : 'Показать мини-карту'}
+        title={map ? tr('Hide minimap') : tr('Show minimap')}
         className={'maptoggle panel ' + (map ? 'hideMap' : '')}
-        onClick={() => showMap(!map)}
+        aria-pressed={map}
+        onClick={() => {
+          const choice = map ? 'off' : 'on'
+          localStorage.setItem('potok-minimap', choice)
+          showMap(choice)
+        }}
       >
         <MapIcon size={15} />
       </button>
@@ -288,7 +264,10 @@ function Controls({
   )
 }
 function Diagram({ tasks, fitKey, isFilter }: { tasks: Task[]; fitKey: number; isFilter: boolean }) {
-  const { project, open, run, toast, tracking } = useApp()
+  const { tr } = useI18n()
+  const labels = useFlowLabels()
+  const { project, open, run, tracking } = useApp()
+  const [hover, focus] = useState('')
   const container = useRef<HTMLDivElement>(null)
   const { setViewport, screenToFlowPosition } = useReactFlow()
   const [hand, setHand] = useState(false)
@@ -302,49 +281,97 @@ function Diagram({ tasks, fitKey, isFilter }: { tasks: Task[]; fitKey: number; i
   const portrait = narrow && !hand
   // Derive a single column on small screens without persisting changes to the shared canvas.
   const vertical = useMemo(() => {
-    const mobile = new Map<string, { y: number; reverse: boolean; h: number }>()
+    const mobile = new Map<string, { y: number; reverse: boolean; h: number; lines: number }>()
     if (!portrait) return mobile
     let y = 0
     for (const pos of arrange(tasks)) {
       const task = tasks.find((t) => t.id === pos.id)!
-      const h = task.status === 'running' ? 134 : 110
-      mobile.set(task.id, { y, reverse: (pos.x / 386) % 2 === 0, h })
+      // Account for wrapping at spaces, especially long words in narrow cards.
+      const lines = task.title.length > 36 ? 3 : task.title.length > 18 ? 2 : 1
+      const h = (task.status === 'running' ? 134 : 110) + (lines - 1) * 20
+      mobile.set(task.id, { y, lines, reverse: (pos.x / 386) % 2 === 0, h })
       y += h + 21
     }
     return mobile
   }, [tasks, portrait])
   const [nodes, setNodes, onNodesChange] = useNodesState<CardNode>([])
   const drag = useRef(false)
-  const edges = useMemo<Edge[]>(
-    () =>
-      tasks.flatMap((t) =>
-        tasks
-          .filter((a) => t.depends.includes(a.id))
-          .map((a) => ({
-            id: a.id + '-' + t.id,
-            source: a.id,
-            target: t.id,
-            type: 'link',
-            data: {
-              portrait,
-              left: vertical.get(a.id)?.reverse,
-              live: a.status === 'done' && t.status !== 'todo',
-            },
-          })),
-      ),
-    [tasks, portrait, vertical],
-  )
+  const edges = useMemo<Edge[]>(() => {
+    const sorted = [...tasks].sort((a, b) => (vertical.get(a.id)?.y ?? a.y) - (vertical.get(b.id)?.y ?? b.y))
+    const outgoing = new Map<string, Task[]>()
+    for (const t of sorted)
+      for (const id of t.depends) {
+        if (!outgoing.has(id)) outgoing.set(id, [])
+        outgoing.get(id)!.push(t)
+      }
+    // Route short vertical links first. Overlapping connections need separate lanes.
+    const lanes = new Map<string, number>()
+    if (portrait) {
+      const spans = sorted
+        .flatMap((t) =>
+          t.depends.flatMap((id) => {
+            const source = vertical.get(id)
+            return source
+              ? [{ id: id + '-' + t.id, side: source.reverse, start: source.y, end: vertical.get(t.id)!.y }]
+              : []
+          }),
+        )
+        .sort((a, b) => a.end - a.start - (b.end - b.start))
+      const tracks: (typeof spans)[] = []
+      for (const span of spans) {
+        let i = tracks.findIndex((track) =>
+          track.every(
+            (other) => other.side !== span.side || other.end <= span.start || other.start >= span.end,
+          ),
+        )
+        if (i < 0) i = tracks.length
+        ;(tracks[i] ??= []).push(span)
+        lanes.set(span.id, i)
+      }
+      const gap = Math.min(7, 24 / Math.max(1, tracks.length - 1))
+      lanes.forEach((i, id) => lanes.set(id, 20 + i * gap))
+    }
+    const offset = (peers: Task[], peer: Task) =>
+      (portrait ? -1 : 1) *
+      (peers.indexOf(peer) - (peers.length - 1) / 2) *
+      Math.min(23, 72 / Math.max(1, peers.length - 1))
+    return tasks.flatMap((t) => {
+      const incoming = sorted.filter((a) => t.depends.includes(a.id))
+      return incoming.map((a) => {
+        const targets = outgoing.get(a.id)!
+        const state = dependency(a, t)
+        const connected = hover === a.id || hover === t.id
+        const stroke = linkColors[state]
+        const middle = portrait ? [] : tasks.filter((n) => n.x > a.x + W && n.x + W < t.x)
+        const high = Math.min(...middle.map((n) => n.y)) - 32
+        const low = Math.max(...middle.map((n) => n.y)) + H + 32
+        const via = middle.length ? (a.y + t.y + H <= high + low ? high : low) : undefined
+        return {
+          style: { stroke, strokeWidth: connected ? 3 : 2.1, opacity: !hover || connected ? 1 : 0.18 },
+          markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 8, height: 8 },
+          id: a.id + '-' + t.id,
+          source: a.id,
+          target: t.id,
+          ariaLabel: a.title + ' → ' + t.title,
+          type: 'link',
+          data: {
+            portrait,
+            left: vertical.get(a.id)?.reverse,
+            gapY: (vertical.get(t.id)?.y ?? 0) - 10,
+            endLeft: portrait ? !vertical.get(t.id)?.reverse : true,
+            fromOffset: offset(targets, t),
+            toOffset: offset(incoming, a),
+            lane: lanes.get(a.id + '-' + t.id),
+            via,
+            state,
+          },
+        }
+      })
+    })
+  }, [tasks, portrait, vertical, hover])
   const cards = useMemo<CardNode[]>(
     () => [
       ...tasks.map((t) => {
-        const incoming = edges.filter((e) => e.target === t.id),
-          outgoing = edges.filter((e) => e.source === t.id)
-        const style = (edges: Edge[]) =>
-          edges.length
-            ? edges.some((e) => e.data?.live)
-              ? ('live' as const)
-              : ('pending' as const)
-            : undefined
         const slot = vertical.get(t.id)
         const h = slot?.h || (t.status === 'running' ? 176 : H)
         return {
@@ -358,8 +385,7 @@ function Diagram({ tasks, fitKey, isFilter }: { tasks: Task[]; fitKey: number; i
             task: t,
             portrait,
             reverse: slot?.reverse,
-            inlet: style(incoming),
-            outlet: style(outgoing),
+            lines: slot?.lines,
           },
         }
       }),
@@ -374,7 +400,7 @@ function Diagram({ tasks, fitKey, isFilter }: { tasks: Task[]; fitKey: number; i
         data: { note: n },
       })),
     ],
-    [tasks, edges, isFilter, project.notes, portrait, vertical],
+    [tasks, isFilter, project.notes, portrait, vertical],
   )
   const latest = useRef(cards)
   latest.current = cards
@@ -426,6 +452,7 @@ function Diagram({ tasks, fitKey, isFilter }: { tasks: Task[]; fitKey: number; i
   return (
     <div ref={container} className={'diagram ' + (hand ? 'hand' : portrait ? 'portrait' : '')}>
       <ReactFlow
+        ariaLabelConfig={labels}
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}
@@ -450,21 +477,8 @@ function Diagram({ tasks, fitKey, isFilter }: { tasks: Task[]; fitKey: number; i
         onNodeClick={(_, node) => {
           if (!hand || narrow) open(node.data.note ? 'note' : 'task', { id: node.id })
         }}
-        onEdgeClick={(_, e) => !tracking && open('unlink', { id: e.target, source: e.source })}
-        onConnect={async (e) => {
-          const target = project.tasks.find((i) => i.id === e.target)!
-          if (target.depends.includes(e.source)) return toast('Связь уже существует')
-          try {
-            await run('update_task', {
-              projectId: project.id,
-              taskId: e.target,
-              depends: [...target.depends, e.source],
-              version: target.version,
-            })
-          } catch {
-            /* Toast is already visible. */
-          }
-        }}
+        onNodeMouseEnter={(_, n) => focus(n.data.task ? n.id : '')}
+        onNodeMouseLeave={() => focus('')}
         onInit={() => fit()}
         onNodeContextMenu={(e, n) => {
           e.preventDefault()
@@ -474,13 +488,12 @@ function Diagram({ tasks, fitKey, isFilter }: { tasks: Task[]; fitKey: number; i
         maxZoom={2}
         deleteKeyCode={null}
         nodesDraggable={!tracking && !hand && !portrait}
-        nodesConnectable={!tracking && !hand && !portrait}
+        nodesConnectable={false}
         panOnDrag={true}
         selectNodesOnDrag={false}
         nodesFocusable
-        edgesFocusable
+        edgesFocusable={false}
         proOptions={{ hideAttribution: true }}
-        connectionLineStyle={{ stroke: '#4776ff', strokeWidth: 2.4 }}
         zoomOnDoubleClick={false}
       >
         <Background gap={22} size={1.35} color="#d7dce7" />

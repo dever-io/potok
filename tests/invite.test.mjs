@@ -16,6 +16,7 @@ function page(hash, platform = 'MacIntel') {
         textContent: '',
         value: '',
         focus() {},
+        setAttribute() {},
         addEventListener: (type, fn) => on(id + ':' + type, fn),
       })
     return nodes.get(id)
@@ -29,7 +30,7 @@ function page(hash, platform = 'MacIntel') {
   }
   const window = {}
   window.top = window.self = window
-  const document = { getElementById, hidden: false }
+  const document = { getElementById, hidden: false, documentElement: {}, querySelectorAll: () => [] }
   runInNewContext(source, {
     navigator: { platform, maxTouchPoints: 0 },
     location,
@@ -45,7 +46,14 @@ function page(hash, platform = 'MacIntel') {
   })
   fire('DOMContentLoaded')
   fire('load')
-  return { navigations, fire, location, field: getElementById('link'), error: getElementById('error') }
+  return {
+    navigations,
+    fire,
+    location,
+    language: getElementById('language'),
+    field: getElementById('link'),
+    error: getElementById('error'),
+  }
 }
 
 test('Mac invitation opens a preview with only a validated code, never a launch command', () => {
@@ -66,6 +74,9 @@ test('invalid invitations cannot trigger another protocol, host or operation', (
   ]) {
     const p = page(hash)
     assert.equal(p.location.hash, '')
+    assert.match(p.error.textContent, /Check the link/)
+    p.language.value = 'ru'
+    p.fire('language:change')
     assert.match(p.error.textContent, /Проверьте/)
     assert.deepEqual(p.navigations, [])
   }

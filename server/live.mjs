@@ -11,6 +11,14 @@ import {
   rejectKeys,
 } from './pipelines.mjs'
 import { channel } from './channel.mjs'
+import {
+  initializeReserve,
+  ownReserveLink,
+  inviteReserve,
+  verifyOffer,
+  acceptReserve,
+  reserveControl,
+} from './reserve.mjs'
 
 const sessions = new Set()
 // The public site serves only the handoff page. Keep the invitation after #
@@ -65,7 +73,13 @@ function stateOf(r) {
     if (t.status === 'done') return { state: 'done' }
     if (!t.assignee) return { state: 'manual' }
     const job = t.execution
-    if (job?.state === 'running') return { state: 'running', stage: job.stage, chars: job.chars }
+    // Keep the local lookup stage out of the wire enum understood by earlier clients.
+    if (job?.state === 'running')
+      return {
+        state: 'running',
+        stage: job.stage === 'Поиск навыков' ? undefined : job.stage,
+        chars: job.chars,
+      }
     return { state: job?.state === 'failed' ? 'failed' : 'queued' }
   })
 }
@@ -153,7 +167,9 @@ function onOwner(x, m, peer) {
             provider: item.agents.find((a) => a.id === t.assignee).provider,
             stage:
               value === 'failed'
-                ? 'Ошибка клиента на Mac друга. Повтор доступен у него.'
+                ? item.reserveId
+                  ? 'Ошибка резервного клиента. Проверьте запуск.'
+                  : 'Ошибка клиента на Mac друга. Повтор доступен у него.'
                 : stage || 'В очереди',
           }
         })
@@ -187,6 +203,17 @@ function onOwner(x, m, peer) {
 function onGuest(x, m) {
   if (m.type === 'taken') {
     finish(x, 'taken', false)
+    return
+  }
+  if (m.type === 'reserve-offer' && x.wait?.kind === 'hello') {
+    try {
+      x.offer = verifyOffer(m.offer)
+      x.plan = x.offer.plan
+      x.until = x.offer.inviteUntil
+      x.wait.resolve()
+    } catch {
+      finish(x, 'invalid', false)
+    }
     return
   }
   if (m.type === 'plan' && x.wait?.kind === 'hello') {
@@ -275,6 +302,7 @@ async function open(ctx, code) {
     acked: new Set(),
   }
   x.channel = channel(code, (message, peer) => {
+    if (x.control) return x.control(message, peer)
     if (!x.closed) {
       if (x.host) onOwner(x, message, peer)
       else onGuest(x, message)
@@ -296,6 +324,11 @@ export function invitation(userId, runId) {
 export async function liveAction(userId, action, b) {
   const ctx = { userId, teamId: b.teamId, projectId: b.projectId }
   const { flow } = flowFor(db, userId, b.projectId, b.teamId)
+  if (action === 'live-reserve' || action === 'live-reserve-link') {
+    const code = action === 'live-reserve' ? await inviteReserve(ctx, b) : reserveControl(ctx, action)
+    return { url: invitationPage + '#run=' + code }
+  }
+  if (action === 'live-reserve-revoke' || action === 'live-reserve-local') return reserveControl(ctx, action)
   if (action === 'live-create') {
     liveSource(ctx, b)
     const x = await open(ctx)
@@ -310,14 +343,24 @@ export async function liveAction(userId, action, b) {
     }
   }
   if (action === 'live-preview') {
-    check(b.code && typeof b.code === 'string', 'Вставьте ссылку Потока.')
+    check(b.code && typeof b.code === 'string', 'Вставьте ссылку Flockwork.')
     check(
-      ![...sessions].some((x) => x.host && x.channel.code === b.code),
+      !ownReserveLink(b.code) && ![...sessions].some((x) => x.host && x.channel.code === b.code),
       'Откройте эту ссылку на Mac друга.',
     )
     const x = await open(ctx, b.code)
     await exchange(x, 'hello')
-    return { plan: x.plan, until: x.until, joinId: x.id }
+    return {
+      plan: x.plan,
+      until: x.until,
+      joinId: x.id,
+      reserve: x.offer && {
+        choices: x.offer.choices,
+        at: x.offer.at,
+        zone: x.offer.zone,
+        expires: x.offer.expires,
+      },
+    }
   }
   const x = [...sessions].find(
     (x) =>
@@ -332,7 +375,12 @@ export async function liveAction(userId, action, b) {
     finish(x, 'closed', false)
     return
   }
-  check(action === 'live-start' && x.plan, 'Неизвестное действие.')
+  if (action === 'live-reserve-approve' && x.offer) {
+    await acceptReserve(x, b.provider, b.approved)
+    sessions.delete(x)
+    return
+  }
+  check(action === 'live-start' && x.plan && !x.offer, 'Неизвестное действие.')
   check(
     !flow?.runs.some((r) => !r.stopped && !complete(r)),
     'Сначала завершите активный запуск или выберите другой проект.',
@@ -368,6 +416,11 @@ function sync() {
       finish(x, 'closed')
       continue
     }
+    if (r.reserveId && !x.host && r.tasks.some((t) => t.execution?.state === 'failed')) {
+      progress(x, r)
+      finish(x, 'closed')
+      continue
+    }
     if (x.host && !x.peer) {
       if (!x.channel.isOnline()) status(x, 'offline')
       else if (r.sync === 'offline') status(x, 'waiting')
@@ -388,6 +441,28 @@ export function initializeLive() {
             r.sync = 'closed'
           }
     })
+  initializeReserve((ctx, r, channel, peer) => {
+    const host = r.mode === 'remote'
+    const x = {
+      ctx,
+      runId: r.id,
+      dispatch: r.dispatchId,
+      host,
+      peer,
+      started: true,
+      channel,
+      until: r.until,
+      last: Date.now(),
+      acked: new Set(),
+      seq: 0,
+    }
+    x.receive = (m) => {
+      if (host) onOwner(x, m, peer)
+      else onGuest(x, m)
+    }
+    sessions.add(x)
+    return x
+  })
   let pending = false
   events.on('change', () => {
     if (!pending) {

@@ -207,10 +207,19 @@ function argsFor(provider, dir, prompt) {
   ]
 }
 
+// An HTTP 429 alone may mean a transient rate limit. Never delegate on that alone.
+function exhausted(message) {
+  return /(?:you(?:'ve| have)? (?:hit|reached|exceeded) (?:your |the )?(?:usage|weekly|daily|session|plan) limit|(?:usage|weekly|daily|session|plan) limit (?:has been |is )?(?:reached|exceeded|exhausted)|usage_limit_reached|insufficient_quota|quota (?:is )?exhausted|лимит (?:подписки |использования )?исчерпан)/i.test(
+    message,
+  )
+}
 function failure(message) {
   if (/426 Upgrade Required|version.{1,40}outdated|please update to version/i.test(message))
     return 'Требуется обновление клиента. Установите стабильную версию и повторите шаг.'
-  if (/rate.?limit|limit reached|quota|usage limit|too many requests|429|exhausted/i.test(message))
+  if (
+    exhausted(message) ||
+    /rate.?limit|limit reached|quota|usage limit|too many requests|429|exhausted/i.test(message)
+  )
     return 'Лимит клиента исчерпан. Проверьте подписку и повторите позже.'
   if (/unauthori[sz]ed|log.?in|sign.?in|authenticat|401|oauth|not logged|expired token/i.test(message))
     return 'Клиенту требуется повторный вход.'
@@ -227,12 +236,15 @@ function decoder(provider, progress) {
   let answer = '',
     partial = 0,
     finished = false,
+    limit = false,
     problem = ''
   return {
     accept(event) {
       const { type } = event
       if (type === 'error' || type === 'turn.failed' || event.is_error) {
-        problem = failure(String(event.error?.message || event.result || event.message || event.error || ''))
+        const detail = String(event.error?.message || event.result || event.message || event.error || '')
+        limit = exhausted(detail) || event.error?.code === 'usage_limit_reached'
+        problem = failure(detail)
         return
       }
       if (provider === 'ChatGPT') {
@@ -261,6 +273,8 @@ function decoder(provider, progress) {
       }
     },
     result(code, stderr) {
+      if (limit || (code !== 0 && !problem && exhausted(stderr)))
+        throw Object.assign(new Error(failure('usage limit reached')), { quota: true })
       if (problem) throw new Error(problem)
       if (code !== 0 || !finished || typeof answer !== 'string' || !answer.trim())
         throw new Error(failure(stderr))

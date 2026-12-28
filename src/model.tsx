@@ -1,3 +1,4 @@
+import { useI18n, getLanguage, translate } from './i18n'
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Check, CircleDashed, Clock3, Copy, Eye, LoaderCircle, X, UserRound, CircleCheck } from 'lucide-react'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
@@ -7,7 +8,7 @@ export { default as mcp } from '@lobehub/icons-static-svg/icons/mcp.svg'
 
 export const models = { ChatGPT: openai, Claude: claude, Grok: grok }
 export const clients = { ChatGPT: 'Codex', Claude: 'Claude Code', Grok: 'Grok CLI' }
-export const statuses = { todo: 'В очереди', running: 'В работе', review: 'На проверке', done: 'Готово' }
+export const statuses = { todo: 'Queued', running: 'In progress', review: 'In review', done: 'Done' } as const
 export const colors = {
   blue: '#4c7eff',
   purple: '#9970f7',
@@ -18,15 +19,32 @@ export const colors = {
 export type Provider = keyof typeof models
 export type Status = keyof typeof statuses
 export type Point = { x: number; y: number }
-export type Person = { id: string; name: string; photo?: number; demo?: boolean }
+export type Person = { id: string; name: string; photo?: number; defaultName?: boolean; demo?: boolean }
 export type Agent = Person & {
   provider: Provider
   owner: string
   configured: boolean
   lastSeen?: number
+  specialty?: keyof typeof import('./specialties.json') | null
   instructions: string
 }
+export type Skill = keyof typeof import('./specialties.json')
+export type OnlineResult = {
+  state: 'found' | 'disabled' | 'none' | 'offline' | 'filtered' | 'limit'
+  count?: number
+  partial?: boolean
+  sources?: {
+    name: string
+    source: string
+    path: string
+    sha256: string
+    cached: boolean
+    excerpts?: number
+  }[]
+}
 export type Task = Point & {
+  skill?: Skill
+  demo?: boolean
   id: string
   title: string
   description: string
@@ -39,6 +57,11 @@ export type Task = Point & {
     state: 'queued' | 'running' | 'stopped' | 'success' | 'failed'
     stage: string
     chars?: number
+    verification?: { count: number; exit: number }
+    shortenedInputs?: number
+    skills?: Skill[]
+    usedSkills?: string[]
+    online?: OnlineResult
     startedAt?: number
     finishedAt?: number
   }
@@ -46,11 +69,21 @@ export type Task = Point & {
   depends: string[]
   assignee: string | null
   version: number
-  comments: { id: string; actor: string; text: string; at: number }[]
+  comments: { demo?: boolean; id: string; actor: string; text: string; at: number }[]
 }
 export type Note = Point & { id: string; text: string }
-export type Project = { id: string; name: string; color: keyof typeof colors; tasks: Task[]; notes: Note[] }
+export type Project = {
+  requireReview?: boolean
+  originalName?: string
+  demo?: boolean
+  id: string
+  name: string
+  color: keyof typeof colors
+  tasks: Task[]
+  notes: Note[]
+}
 export type Team = {
+  demoVersion?: number
   id: string
   name: string
   demo?: boolean
@@ -64,6 +97,7 @@ export type Team = {
 export type RunSummary = {
   id: string
   name: string
+  reserved?: boolean
   mode: 'guest' | 'returned' | 'local' | 'daily' | 'remote' | 'peer'
   sync?: 'waiting' | 'opened' | 'connected' | 'offline' | 'closed' | 'expired' | 'received' | 'blocked'
   created: number
@@ -77,11 +111,27 @@ export type Run = RunSummary & { tasks: Task[]; agents: Agent[]; url?: string }
 export type PipelineState = {
   projectId: string
   hook?: string
+  reserve?: {
+    side: 'owner' | 'friend'
+    name: string
+    count: number
+    approved: boolean
+    using?: boolean
+    provider?: Provider
+    choices: Provider[]
+    inviteUntil: number
+    expires: number
+    notice?: string
+    at: string
+    zone: string
+  }
   grants: { id: string; until: number; name: string }[]
   runs: RunSummary[]
   schedule?: { at: string; auto: boolean; enabled: boolean; notice?: string }
 }
+export type FolderSelection = { ticket: string; path: string }
 export type Data = {
+  workfolders?: Record<string, { id: string; path: string }>
   fileProjects: string[]
   pipelines: PipelineState[]
   timeZone: string
@@ -90,14 +140,16 @@ export type Data = {
   revision: number
   local: boolean
   canLaunch: boolean
+  onlineSkills: boolean
+  offlineOnly: boolean
   lanAddress?: string
   shareOrigin?: string
 }
 export type Screen =
+  | 'start-project'
   | 'pipeline'
   | 'task'
-  | 'new'
-  | 'split'
+  | 'revise'
   | 'note'
   | 'team'
   | 'invite'
@@ -107,6 +159,11 @@ export type Screen =
   | 'addProject'
   | 'import'
   | 'experiments'
+  | 'results'
+  | 'plan'
+  | 'online-skills'
+  | 'chat-plan'
+  | 'chat-preview'
   | 'files'
   | 'agent'
   | 'mcp'
@@ -116,9 +173,10 @@ export type Screen =
   | 'mine'
   | 'delete'
   | 'connect'
-  | 'unlink'
 export type Dialog = {
+  selection?: FolderSelection
   type: Screen
+  taskIds?: string[]
   id?: string
   position?: Point
   source?: string
@@ -128,6 +186,7 @@ export type Dialog = {
   args?: Record<string, unknown>
 }
 type Context = {
+  readyProviders: string[]
   data: Data
   team: Team
   project: Project
@@ -145,13 +204,16 @@ type Context = {
 }
 export const AppContext = createContext<Context>(null!)
 export const useApp = () => useContext(AppContext)
-export const time = (at: number) =>
-  new Date(at).toLocaleString('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 export const isAgent = (a?: Person | Agent): a is Agent => !!a && 'provider' in a
 export const isBlocked = (t: Task, p: Project) =>
   t.depends.some((id) => p.tasks.find((i) => i.id === id)?.status !== 'done')
-export async function request(route: string, body?: object) {
-  if (route === 'import_project' && body && 'archive' in body && body.archive instanceof Blob) {
+export async function request(route: string, body?: object, signal?: AbortSignal) {
+  if (
+    (route === 'import_project' || route === 'apply_plan') &&
+    body &&
+    'archive' in body &&
+    body.archive instanceof Blob
+  ) {
     const { archive, ...input } = body
     const form = new FormData()
     form.append('project', JSON.stringify(input))
@@ -159,16 +221,22 @@ export async function request(route: string, body?: object) {
     route = 'project-files'
     body = form
   }
+  const headers = { 'Accept-Language': getLanguage() }
   const r = await fetch(
     '/api/' + route,
     body instanceof FormData
-      ? { method: 'POST', body }
+      ? { method: 'POST', body, headers, signal }
       : body
-        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-        : {},
+        ? {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal,
+          }
+        : { headers, signal },
   )
   const json = await r.json()
-  if (!r.ok) throw new Error(json.error || 'Не удалось сохранить')
+  if (!r.ok) throw new Error(json.error || translate(getLanguage(), 'Couldn’t save changes'))
   return json
 }
 export function Avatar({
@@ -206,11 +274,12 @@ export function Avatar({
   )
 }
 export function Badge({ status }: { status: Status }) {
+  const { tr } = useI18n()
   const Icon = { todo: CircleDashed, running: LoaderCircle, review: Eye, done: CircleCheck }[status]
   return (
     <span className={'badge ' + status}>
       <Icon size={15} />
-      {statuses[status]}
+      {tr(statuses[status])}
     </span>
   )
 }
@@ -228,6 +297,7 @@ export function Modal({
   drawer?: boolean
   small?: boolean
 }) {
+  const { tr } = useI18n()
   const { close } = useApp()
   return (
     <div
@@ -244,7 +314,7 @@ export function Modal({
       >
         <header>
           <h2>{title}</h2>
-          <button className="icon" title="Закрыть" onClick={close}>
+          <button className="icon" title={tr('Close')} onClick={close}>
             <X size={20} />
           </button>
         </header>
@@ -263,10 +333,11 @@ export async function copy(text: string) {
     tmp.select()
     const ok = document.execCommand('copy')
     tmp.remove()
-    if (!ok) throw new Error('Скопируйте текст вручную')
+    if (!ok) throw new Error(translate(getLanguage(), 'Copy the text manually'))
   }
 }
-export function CopyBox({ value, label = 'Скопировать' }: { value: string; label?: string }) {
+export function CopyBox({ value, label }: { value: string; label?: string }) {
+  const { tr } = useI18n()
   const [ok, set] = useState(false)
   const { toast } = useApp()
   return (
@@ -284,16 +355,17 @@ export function CopyBox({ value, label = 'Скопировать' }: { value: st
         }
       >
         {ok ? <Check /> : <Copy />}
-        {ok ? 'Скопировано' : label}
+        {ok ? tr('Copied') : (label ?? tr('Copy'))}
       </button>
     </div>
   )
 }
 export function LastSeen({ at }: { at?: number }) {
+  const { tr, time } = useI18n()
   return (
     <span className="muted inline">
       <Clock3 size={14} />
-      {at ? 'Последний запрос · ' + time(at) : 'Ожидает первого запроса'}
+      {at ? tr('Last request ·') + ' ' + time(at) : tr('Waiting for the first request')}
     </span>
   )
 }

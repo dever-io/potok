@@ -3,7 +3,7 @@ import AppKit
 // Render the same vector mark used by the board at each Finder scale.
 let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 guard let mark = NSImage(contentsOfFile: "public/potok.svg") else {
-    fatalError("Missing Potok logo")
+    fatalError("Missing Flockwork logo")
 }
 for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {

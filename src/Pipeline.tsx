@@ -1,5 +1,11 @@
+import { FolderNotice, CheckResult } from './WorkFolder'
+import { OnlineMatch } from './OnlineSkills'
+import { SkillBadge } from './SkillBadge'
+import { useFlowLabels } from './flowLabels'
+import { useI18n } from './i18n'
 import { useEffect, useRef, useState } from 'react'
-import { Background, ReactFlow, Position, Handle, type NodeProps, type Node } from '@xyflow/react'
+import { kindOf, dependency, linkColors } from './diagram'
+import { Background, ReactFlow, Position, Handle, MarkerType, type NodeProps, type Node } from '@xyflow/react'
 import {
   ArrowLeft,
   CalendarClock,
@@ -13,6 +19,7 @@ import {
   KeyRound,
   Link2,
   Radio,
+  ShieldCheck,
   LoaderCircle,
   LockKeyhole,
   Play,
@@ -28,25 +35,27 @@ import {
   type Run,
   models,
   request,
-  time,
   useApp,
   type Task,
   type RunSummary,
   type Provider,
   type Agent,
 } from './model'
-import { ClientInfo, useClient, LiveTime } from './Launch'
+import { ClientInfo, useClient, LiveTime, ClientCheck } from './Launch'
+import { Downloads } from './Results'
 import { liveLabel } from './LiveBoard'
 import { arrange } from './layout.js'
 
 type Step = {
   title: string
   description: string
-  agent: Pick<Agent, 'provider' | 'name' | 'instructions'> | null
+  skill?: Task['skill']
+  agent: Pick<Agent, 'provider' | 'name' | 'instructions' | 'specialty'> | null
   depends: number[]
 }
 type Preview = {
   plan: { name: string; steps: Step[] }
+  reserve?: { choices: Provider[]; at: string; zone: string; expires: number }
   joinId?: string
   sourceId?: string
   manualCount?: number
@@ -58,31 +67,38 @@ type Preview = {
   file?: unknown
 }
 
-type Intent = 'live-create' | 'live-start' | 'start' | 'export' | 'schedule' | 'import'
+type Intent =
+  | 'live-reserve'
+  | 'live-reserve-approve'
+  | 'live-create'
+  | 'live-start'
+  | 'start'
+  | 'export'
+  | 'schedule'
+  | 'import'
 const modes = {
-  remote: 'На Mac друга',
-  peer: 'По ссылке',
-  local: 'Вручную',
-  daily: 'По расписанию',
-  guest: 'Копия друга',
-  returned: 'Ответ друга',
-}
+  remote: 'On your friend’s Mac',
+  peer: 'Via link',
+  local: 'Manual',
+  daily: 'Scheduled run',
+  guest: 'Friend’s copy',
+  returned: 'Friend’s response',
+} as const
 const states = {
-  waiting: 'Ожидание',
-  syncing: 'Отправка',
-  running: 'В работе',
-  manual: 'Нужен ответ',
-  done: 'Готово',
-  stopped: 'Остановлено',
-  failed: 'Ошибка',
-}
+  waiting: 'Waiting',
+  syncing: 'Sending',
+  running: 'In progress',
+  manual: 'Input needed',
+  done: 'Done',
+  stopped: 'Stopped',
+  failed: 'Error',
+} as const
 const tabs = [
-  ['home', 'Запуск', Workflow],
-  ['exchange', 'Передача', Share2],
-  ['hook', 'Вебхук', KeyRound],
-  ['history', 'История', History],
+  ['home', 'Run', Workflow],
+  ['exchange', 'Transfer', Share2],
+  ['history', 'History', History],
 ] as const
-type Tab = (typeof tabs)[number][0]
+type Tab = (typeof tabs)[number][0] | 'hook'
 const active = (r: RunSummary) => !['done', 'stopped'].includes(r.state)
 function save(data: unknown, name: string) {
   const uri = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/octet-stream' }))
@@ -91,14 +107,6 @@ function save(data: unknown, name: string) {
   a.download = name + '.potok'
   a.click()
   setTimeout(() => URL.revokeObjectURL(uri), 30000)
-}
-function Client({ provider, onReady }: { provider: Provider; onReady: (ready: boolean) => void }) {
-  const client = useClient(provider)
-  const ready = client.status?.state === 'ready'
-  useEffect(() => {
-    onReady(ready)
-  }, [ready])
-  return <ClientInfo client={client} provider={provider} />
 }
 function FailedClient({ provider }: { provider: Provider }) {
   const client = useClient(provider)
@@ -113,6 +121,8 @@ function CheckPlan({
   launch: boolean
   onReady: (ready: boolean) => void
 }) {
+  const { tr } = useI18n()
+  const { data } = useApp()
   const { plan, results } = preview
   const providers = Array.from(new Set(plan.steps.flatMap((s) => (s.agent ? [s.agent.provider] : []))))
   const [ok, set] = useState<Record<string, boolean>>({})
@@ -139,18 +149,27 @@ function CheckPlan({
               </summary>
               <div className="stack compact">
                 <small>
-                  {s.agent ? s.agent.name + ' · ' + s.agent.provider : 'Вручную на этом Mac'}
-                  {s.depends.length ? ' · После ' + s.depends.map((j) => j + 1).join(', ') : ''}
+                  {s.agent ? s.agent.name + ' · ' + s.agent.provider : tr('Manual step on this Mac')}
+                  {s.depends.length ? ' ' + tr('· After') + ' ' + s.depends.map((j) => j + 1).join(', ') : ''}
                 </small>
                 {s.description && <p>{s.description}</p>}
+                {s.agent && <SkillBadge task={s} agent={s.agent} />}
+                {s.agent && launch && !results && data.onlineSkills && (
+                  <OnlineMatch
+                    key={JSON.stringify([s.title, s.description])}
+                    title={s.title}
+                    description={s.description || ''}
+                    available
+                  />
+                )}
                 {s.agent?.instructions && (
                   <p>
-                    Инструкции агента
+                    {tr('Agent instructions')}
                     <br />
                     {s.agent.instructions}
                   </p>
                 )}
-                {results && <div className="answer">{results[i] || 'Нет ответа'}</div>}
+                {results && <div className="answer">{results[i] || tr('No response')}</div>}
               </div>
             </details>
           ))}
@@ -159,19 +178,19 @@ function CheckPlan({
       {launch && providers.length > 0 && (
         <div className="launch-box">
           {providers.map((provider) => (
-            <Client
+            <ClientCheck
               key={provider}
               provider={provider}
               onReady={(value) => set((old) => ({ ...old, [provider]: value }))}
             />
           ))}
           <small>
-            Клиенты используют вашу подписку. Ответы агентов автоматически переходят в следующие шаги.
+            {tr('Clients use your subscription. Agent responses are passed to the next steps automatically.')}
           </small>
         </div>
       )}
       {launch && plan.steps.some((i) => !i.agent) && (
-        <p>Шаги без агента потребуют вашего ответа. Схема дождётся его, прежде чем продолжить ветку.</p>
+        <p>{tr('Steps without an agent need your input. That branch will wait for your response.')}</p>
       )}
     </>
   )
@@ -179,10 +198,11 @@ function CheckPlan({
 
 type StepNode = Node<{ task: Task; agent?: Agent; selected: boolean; stopped: boolean }, 'step'>
 function NodeCard({ data: { task: t, agent, selected, stopped } }: NodeProps<StepNode>) {
+  const { system, tr } = useI18n()
   const state =
     t.status === 'done' ? 'done' : stopped ? 'stopped' : t.execution?.state || (agent ? 'queued' : 'manual')
   return (
-    <div className={'flow-node ' + state + (selected ? ' selected' : '')}>
+    <div data-kind={kindOf(t, agent)} className={'flow-node ' + state + (selected ? ' selected' : '')}>
       <Handle type="target" position={Position.Left} />
       <strong className="truncate">
         {agent ? <img src={models[agent.provider]} alt={agent.provider} /> : <UserRound size={16} />}
@@ -190,16 +210,16 @@ function NodeCard({ data: { task: t, agent, selected, stopped } }: NodeProps<Ste
       </strong>
       <small>
         {state === 'done'
-          ? 'Готово'
+          ? tr('Done')
           : state === 'queued'
-            ? 'В очереди'
+            ? tr('Queued')
             : state === 'manual'
-              ? 'Вручную'
+              ? tr('Manual')
               : state === 'stopped'
-                ? 'Остановлено'
+                ? tr('Stopped')
                 : state === 'failed'
-                  ? 'Ошибка'
-                  : t.execution?.stage}
+                  ? tr('Error')
+                  : system(t.execution?.stage)}
       </small>
       <Handle type="source" position={Position.Right} />
     </div>
@@ -207,6 +227,7 @@ function NodeCard({ data: { task: t, agent, selected, stopped } }: NodeProps<Ste
 }
 const nodeTypes = { step: NodeCard }
 function Diagram({ r, selected, pick }: { r: Run; selected: Task; pick: (id: string) => void }) {
+  const labels = useFlowLabels(true)
   const points = arrange(r.tasks)
   const nodes: StepNode[] = r.tasks.map((task) => {
     const pt = points.find((n) => n.id === task.id)!
@@ -224,19 +245,29 @@ function Diagram({ r, selected, pick }: { r: Run; selected: Task; pick: (id: str
   })
   const edges = r.tasks.flatMap((t) =>
     t.depends.map((source) => {
-      const done = r.tasks.find((i) => i.id === source)?.status === 'done'
+      const stroke =
+        linkColors[
+          dependency(
+            r.tasks.find((i) => i.id === source)!,
+            t,
+          )
+        ]
       return {
         id: source + t.id,
         source,
         target: t.id,
-        animated: done && t.status === 'running',
-        style: { stroke: done ? '#5785fc' : '#aebbd1', strokeWidth: 2 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 7, height: 7 },
+        style: { stroke, strokeWidth: 2 },
       }
     }),
   )
   return (
     <div className="flow-map">
       <ReactFlow
+        id="pipeline-preview"
+        ariaLabelConfig={labels}
+        nodesFocusable={false}
+        edgesFocusable={false}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -271,10 +302,14 @@ function RunDetail({
   act: Execute
   back: () => void
 }) {
+  const { system, tr, time } = useI18n()
   const { dialog, close, watch } = useApp()
   const live = r.mode === 'peer' || r.mode === 'remote'
   const [chosen, pick] = useState(dialog?.id === r.id ? dialog.source || '' : '')
   const [answer, write] = useState('')
+  // The action and the refreshed run arrive separately. Never let the previous
+  // step take the next answer in between those two responses.
+  const [submitted, markSubmitted] = useState('')
   const [confirm, set] = useState('')
   const manual = (t: Task) =>
     r.mode !== 'remote' &&
@@ -302,18 +337,20 @@ function RunDetail({
         <div className="spacer">
           <h3>{r.name}</h3>
           <small>
-            {modes[r.mode]} · {time(r.created)}
+            {r.reserved ? tr('Backup ·') + ' ' : ''}
+            {tr(modes[r.mode])} · {time(r.created)}
           </small>
         </div>
         <b className={'flow-status ' + r.state}>
-          {states[r.state]} · {r.done}/{r.total}
+          {tr(states[r.state])} · {r.done}/{r.total}
         </b>
       </div>
+      {!active(r) && <Downloads runId={r.id} />}
       {live && (
         <div className="live-box stack compact">
           <div className="row">
             <Radio size={18} />
-            <strong className="spacer">{liveLabel(r)}</strong>
+            <strong className="spacer">{liveLabel(r, tr)}</strong>
             <button
               className="secondary"
               onClick={() => {
@@ -321,31 +358,33 @@ function RunDetail({
                 close()
               }}
             >
-              На всю схему
+              {tr('Fit workflow')}
             </button>
           </div>
           {r.url && active(r) && (
             <>
-              <CopyBox value={r.url} label="Скопировать ссылку" />
+              <CopyBox value={r.url} label={tr('Copy link')} />
               <p>
-                Передайте ссылку лично. На Mac друга откроется приглашение. Ему нужно разрешить открыть
-                «Поток» и нажать «Запустить». Ссылка действует до {time(r.until!)}.
+                {tr(
+                  'Share the link privately. Your friend will need to allow the browser to open Flockwork on their Mac and click “Run”. The link expires on',
+                )}{' '}
+                {time(r.until!)}.
               </p>
             </>
           )}
           {active(r) && !r.url && (
             <p>
               {r.mode === 'peer'
-                ? 'Ваши ответы автоматически поступают владельцу.'
-                : 'Ответы появляются здесь по мере готовности.'}{' '}
-              Оставьте приложение включённым.
+                ? tr('Your responses go to the owner automatically.')
+                : tr('Responses appear here as they arrive.')}{' '}
+              {tr('Keep the app open.')}
             </p>
           )}
         </div>
       )}
       <Diagram r={r} selected={item} pick={select} />
       <div className="stack compact">
-        <select aria-label="Шаг пайплайна" value={item.id} onChange={(e) => select(e.target.value)}>
+        <select aria-label={tr('Pipeline step')} value={item.id} onChange={(e) => select(e.target.value)}>
           {r.tasks.map((t, i) => (
             <option key={t.id} value={t.id}>
               {i + 1}. {t.title}
@@ -353,34 +392,44 @@ function RunDetail({
           ))}
         </select>
         <small>
-          {agent ? agent.name + ' · ' + agent.provider : 'Вручную'}
+          {agent ? agent.name + ' · ' + agent.provider : tr('Manual')}
           {job?.state === 'running' && (
             <>
               {' '}
-              · {job.stage} <LiveTime started={job.startedAt} />
+              · {system(job.stage)} <LiveTime started={job.startedAt} />
             </>
           )}
         </small>
         {item.description && <p>{item.description}</p>}
+        {agent && job?.skills && <SkillBadge task={item} agent={agent} />}
+        {job?.online?.sources && (
+          <OnlineMatch
+            title={item.title}
+            description={item.description}
+            saved={job.online}
+            available={false}
+          />
+        )}
+        <CheckResult check={job?.verification} />
         {item.result && <div className="answer">{item.result}</div>}
         {active(r) && job?.state === 'failed' && (
           <>
-            <p className="warning">{job.stage}</p>
+            <p className="warning">{system(job.stage)}</p>
             {r.mode !== 'remote' && agent && <FailedClient key={agent.provider} provider={agent.provider} />}
-            {r.mode !== 'remote' && (
+            {r.mode !== 'remote' && !r.reserved && (
               <button className="secondary" onClick={() => act('retry', { ...action, taskId: item.id })}>
-                Повторить шаг
+                {tr('Retry step')}
               </button>
             )}
             {['daily', 'local'].includes(r.mode) && (
               <button className="primary" onClick={share}>
                 <Share2 />
-                Передать другу эту схему
+                {tr('Share this workflow with a friend')}
               </button>
             )}
           </>
         )}
-        {active(r) && manual(item) && (
+        {active(r) && manual(item) && submitted !== item.id && (
           <>
             {item.depends.map((id) => {
               const t = r.tasks.find((t) => t.id === id)!
@@ -392,8 +441,8 @@ function RunDetail({
               )
             })}
             <textarea
-              aria-label="Результат шага"
-              placeholder="Ваш результат для следующих шагов"
+              aria-label={tr('Step result')}
+              placeholder={tr('Your result for the next steps')}
               value={answer}
               maxLength={120000}
               onChange={(e) => {
@@ -404,17 +453,28 @@ function RunDetail({
             <button
               className="primary"
               disabled={!answer.trim()}
-              onClick={() => act('manual', { ...action, taskId: item.id, result: answer }, () => select(''))}
+              onClick={async () => {
+                markSubmitted(item.id)
+                let accepted = false
+                await act('manual', { ...action, taskId: item.id, result: answer }, () => {
+                  accepted = true
+                  select('')
+                })
+                if (!accepted) markSubmitted('')
+              }}
             >
               <Check />
-              Завершить шаг
+              {tr('Complete step')}
             </button>
           </>
         )}
       </div>
       {r.mode === 'guest' && (
         <div className="info">
-          Верните файл владельцу до {time(r.until!)}. В него войдут все ответы. Проверьте их перед передачей.
+          {tr(
+            'Return the file to the owner by {deadline}. It includes all responses. Review them before sharing.',
+            { deadline: time(r.until!) },
+          )}
         </div>
       )}
       {r.state === 'done' &&
@@ -423,24 +483,24 @@ function RunDetail({
           <button
             className="primary"
             disabled={Date.now() >= r.until!}
-            onClick={() => act('results', action, (v) => save(v, r.name + ' · ответы'))}
+            onClick={() => act('results', action, (v) => save(v, r.name + ' ' + tr('· responses')))}
           >
             <Download />
-            Скачать результат
+            {tr('Download result')}
           </button>
         ) : r.delivery ? (
           <p>
             {r.delivery === 'sent'
-              ? 'Доставлено в вебхук'
+              ? tr('Delivered to webhook')
               : r.delivery === 'sending'
-                ? 'Идёт отправка…'
-                : 'Доставка не подтверждена. Проверьте сервис перед новым запуском.'}
+                ? tr('Sending…')
+                : tr('Delivery unconfirmed. Check the service before starting another run.')}
           </p>
         ) : hook ? (
           <div className="info stack compact">
             <p>
-              Проверьте все ответы. После подтверждения названия и результаты всех шагов уйдут на{' '}
-              <b>{hook}</b> с токеном из Связки ключей.
+              {tr('Review all responses. Once you confirm, all step titles and results will go to')}{' '}
+              <b>{hook}</b> {tr('using the token stored in Keychain.')}
             </p>
             <button
               className="primary"
@@ -449,21 +509,27 @@ function RunDetail({
               }
             >
               <Send />
-              {confirm === 'send' ? 'Подтвердить отправку' : 'Отправить в вебхук'}
+              {confirm === 'send' ? tr('Confirm delivery') : tr('Send to webhook')}
             </button>
           </div>
         ) : (
-          <p>Для отправки в сервис настройте вебхук в этом проекте.</p>
+          <p>{tr('Set up a webhook in this project to send results to a service.')}</p>
         ))}
+      {confirm === 'remove' && (
+        <small className="warning">
+          {tr('Deleting this run also deletes its archives. Download any versions you need first.')}
+        </small>
+      )}
       <div className="row">
         <button className="secondary" onClick={back}>
-          <ArrowLeft />К истории
+          <ArrowLeft />
+          {tr('Back to history')}
         </button>
         <div className="spacer" />
         {active(r) ? (
           <button className="danger" onClick={() => act('stop', action)}>
             <CircleStop />
-            {r.mode === 'remote' ? 'Отозвать ссылку' : 'Остановить'}
+            {r.mode === 'remote' && !r.reserved ? tr('Revoke link') : tr('Stop')}
           </button>
         ) : (
           <button
@@ -473,13 +539,13 @@ function RunDetail({
               confirm === 'remove'
                 ? act('delete', action, () => {
                     back()
-                    toast('Запуск удалён')
+                    toast(tr('Run deleted'))
                   })
                 : set('remove')
             }
           >
             <Trash2 />
-            {confirm === 'remove' ? 'Точно удалить?' : 'Удалить'}
+            {confirm === 'remove' ? tr('Confirm deletion?') : tr('Delete')}
           </button>
         )}
       </div>
@@ -488,13 +554,19 @@ function RunDetail({
 }
 
 export default function Pipeline() {
-  const { data, project, team, me, run, toast, dialog, watch } = useApp()
+  const { system, tr, time } = useI18n()
+  const { data, project, team, me, run, toast, dialog, watch, open } = useApp()
   const personalAgents = team.agents.filter((a) => a.owner === me.id)
   const deep = dialog?.action === 'link'
   const [paste, setPaste] = useState('')
   const [loading, setLoading] = useState(false)
   const flow = data.pipelines.find((f) => f.projectId === project.id)
-  const { runs = [], grants = [], schedule, hook } = flow || {}
+  const [days, setDays] = useState(7)
+  const [choices, setChoices] = useState<Provider[]>([])
+  const [provider, setProvider] = useState<Provider>('Claude')
+  const [approved, approve] = useState(false)
+  const [invite, setInvite] = useState('')
+  const { runs = [], grants = [], schedule, hook, reserve } = flow || {}
   const current = runs.find(active)
   const [tab, show] = useState<Tab>(deep ? 'exchange' : dialog?.id || current ? 'history' : 'home')
   const [busy, wait] = useState(false)
@@ -553,7 +625,9 @@ export default function Pipeline() {
     setLoading(true)
     await act('live-preview', { code }, (v) => {
       go('exchange')
-      setIntent('live-start')
+      setIntent(v.reserve ? 'live-reserve-approve' : 'live-start')
+      if (v.reserve) setProvider(v.reserve.choices[0])
+      approve(false)
       view(v)
       setPaste('')
     })
@@ -566,7 +640,8 @@ export default function Pipeline() {
     void act('preview', { file, sourceId, manualAgentId }, (v) => {
       if (sourceId) go('exchange')
       setIntent(intent)
-      allow(intent === 'live-create')
+      allow(intent === 'live-create' || intent === 'live-reserve')
+      if (intent === 'live-reserve') setChoices([])
       view({ ...v, file })
     })
   }
@@ -579,15 +654,32 @@ export default function Pipeline() {
     const { digest, file, sourceId, joinId, manualAgentId } = preview
     void act(
       intent,
-      { digest, file, sourceId, joinId, manualAgentId, schedule: { at, auto }, host: hook },
+      {
+        digest,
+        file,
+        sourceId,
+        joinId,
+        manualAgentId,
+        ...(intent === 'start' && { folderId: data.workfolders?.[project.id]?.id }),
+        schedule: { at, auto },
+        host: hook,
+        days,
+        choices,
+        provider,
+        approved,
+      },
       (value) => {
-        if (intent === 'export') {
-          save(value, preview.plan.name + ' · запуск')
+        if (intent === 'live-reserve' || intent === 'live-reserve-approve') {
+          go('home')
+          setInvite(value?.url || '')
+          toast(intent === 'live-reserve' ? tr('Link ready') : tr('Permission saved on this Mac'))
+        } else if (intent === 'export') {
+          save(value, preview.plan.name + ' ' + tr('· run'))
           go('exchange')
-          toast('Копия создана на 24 часа')
+          toast(tr('Copy valid for 24 hours'))
         } else if (intent === 'schedule') {
           go('home')
-          toast('Расписание включено')
+          toast(tr('Schedule enabled'))
         } else {
           if (intent.startsWith('live-')) watch(value.id)
           openRun(value.id)
@@ -601,11 +693,12 @@ export default function Pipeline() {
         <span className="spacer">
           <strong className="truncate">{r.name}</strong>
           <small>
-            {modes[r.mode]} · {time(r.created)}
+            {r.reserved ? tr('Backup ·') + ' ' : ''}
+            {tr(modes[r.mode])} · {time(r.created)}
           </small>
         </span>
         <span className={'flow-status ' + r.state}>
-          {states[r.state]} · {r.done}/{r.total}
+          {tr(states[r.state])} · {r.done}/{r.total}
         </span>
         <ChevronRight size={17} />
       </button>
@@ -613,23 +706,28 @@ export default function Pipeline() {
   }
   const importing = !!preview?.file
   const returned = !!preview?.results
-  const launch = intent !== 'live-create' && intent !== 'export' && !returned
+  const pairing = intent === 'live-reserve'
+  const accepting = intent === 'live-reserve-approve'
+  const manualOnly = preview?.plan.steps.some((s) => !s.agent)
+  const launch = !pairing && intent !== 'live-create' && intent !== 'export' && !returned
   const commands = {
-    'live-create': 'Создать ссылку',
-    'live-start': 'Запустить',
-    start: 'Запустить сейчас',
-    schedule: 'Включить расписание',
-    import: returned ? 'Принять результат' : 'Запустить копию',
-    export: 'Скачать копию',
+    'live-reserve': tr('Create invitation'),
+    'live-reserve-approve': tr('Allow backup'),
+    'live-create': tr('Create link'),
+    'live-start': tr('Start run'),
+    start: tr('Run now'),
+    schedule: tr('Enable schedule'),
+    import: returned ? tr('Accept result') : tr('Run copy'),
+    export: tr('Download copy'),
   }
   return (
-    <Modal title="Пайплайн">
+    <Modal title={tr('Pipeline')}>
       <fieldset className="job-fields stack pipeline" disabled={busy}>
         <div className="flow-tabs">
           {tabs.map(([key, label, Icon]) => (
             <button key={key} className={tab === key ? 'on' : ''} onClick={() => go(key)}>
               <Icon size={16} />
-              {label}
+              {tr(label)}
             </button>
           ))}
         </div>
@@ -637,10 +735,10 @@ export default function Pipeline() {
           <div className="inline muted">
             <LoaderCircle className="spin" size={16} />
             {loading
-              ? 'Получаем схему от владельца…'
+              ? tr('Getting the workflow from the owner…')
               : intent === 'live-create'
-                ? 'Создаём защищённую ссылку…'
-                : 'Подождите…'}
+                ? tr('Creating a secure link…')
+                : tr('Please wait…')}
           </div>
         )}
         {error && (
@@ -660,35 +758,37 @@ export default function Pipeline() {
               back={() => go('history')}
             />
           ) : (
-            <p>Открываем схему…</p>
+            <p>{tr('Opening workflow…')}</p>
           )
         ) : preview ? (
           <>
             {intent === 'live-create' && (
               <>
                 <div className="info stack compact">
-                  <strong>Один запуск по ссылке · 2 часа</strong>
-                  Проверьте описания и инструкции. Их увидит каждый, у кого есть полная ссылка. Вебхук и его
-                  токен останутся на вашем Mac.
+                  <strong>{tr('One run per link · 2 hours')}</strong>
+                  {tr(
+                    'Review descriptions and instructions. Anyone with the full link can see them. The webhook and its token stay on your Mac.',
+                  )}
                   <small>
-                    Сообщения шифруются на Mac и идут через публичный сервер EMQX. Оставьте оба приложения
-                    открытыми.
+                    {tr(
+                      'Your Mac encrypts messages before sending them through the public EMQX server. Keep both apps open.',
+                    )}
                   </small>
                 </div>
                 {!!preview.manualCount && personalAgents.length > 0 && (
                   <div className="stack compact">
                     <label>
-                      Шаги без агента · {preview.manualCount}
+                      {tr('Steps without agents ·')} {preview.manualCount}
                       <select
                         value={preview.manualAgentId || ''}
                         onChange={(e) =>
                           inspect('live-create', undefined, preview.sourceId, e.target.value || undefined)
                         }
                       >
-                        <option value="">Друг ответит вручную</option>
+                        <option value="">{tr('Friend will respond manually')}</option>
                         {personalAgents.map((a) => (
                           <option key={a.id} value={a.id}>
-                            Передать агенту · {a.name}
+                            {tr('Assign to agent ·')} {a.name}
                             {a.name !== a.provider ? ' · ' + a.provider : ''}
                           </option>
                         ))}
@@ -696,56 +796,187 @@ export default function Pipeline() {
                     </label>
                     <small>
                       {preview.manualAgentId
-                        ? 'Все шаги запустятся автоматически. Замена действует только для этой ссылки.'
-                        : 'Для запуска без пауз выберите агента. Оставьте ручные шаги, если нужна проверка человеком.'}
+                        ? tr('All steps will run automatically. This change applies only to this link.')
+                        : tr('Choose an agent to run without pauses. Keep manual steps for human review.')}
                     </small>
                   </div>
                 )}
               </>
             )}
+            {intent === 'start' && <FolderNotice />}
+            {intent !== 'start' && data.workfolders?.[project.id] && (
+              <p className="info">
+                {tr(
+                  'Only manual local runs use the working folder. Scheduled and shared runs use text only.',
+                )}
+              </p>
+            )}
             {intent === 'live-start' && (
               <div className="info stack compact">
-                <strong>Вас пригласили запустить пайплайн</strong>
-                Проверьте задания и инструкции. Владелец увидит прогресс и получит все ответы. Не вводите
-                секреты. Связь действует до {time(preview.until!)}.
+                <strong>{tr('You’ve been invited to run a pipeline')}</strong>
+                {tr(
+                  'Review the tasks and instructions. The owner will see progress and receive all responses. Keep secrets out of your answers. This connection expires on',
+                )}{' '}
+                {time(preview.until!)}.
                 <small>
                   {preview.plan.steps.every((s) => s.agent)
-                    ? 'Все шаги выполнятся автоматически через ваши клиенты.'
-                    : 'Шагов с ручным ответом — ' + preview.plan.steps.filter((s) => !s.agent).length + '.'}
+                    ? tr('All steps will run automatically through your clients.')
+                    : tr('Steps requiring manual input ·') +
+                      ' ' +
+                      preview.plan.steps.filter((s) => !s.agent).length +
+                      '.'}
                 </small>
               </div>
             )}
             {intent === 'export' && (
               <div className="info">
-                Друг увидит все названия, описания, связи и инструкции агентов. Проверьте текст на личные
-                данные и ключи. Прошлые ответы, настройки вебхука и расписание останутся у вас.
+                {tr(
+                  'Your friend will see all titles, descriptions, connections and agent instructions. Check for personal data and keys. Previous responses, webhook settings and schedules stay on your Mac.',
+                )}
               </div>
             )}
             {importing && (
               <div className="info">
                 {returned
-                  ? 'Это ответы из файла. Проверьте их перед приёмкой. Отправку в сервис вы подтвердите отдельно.'
-                  : 'Проверьте задания и инструкции перед запуском на своём Mac. Верните результат до ' +
+                  ? tr(
+                      'These responses came from a file. Review them before accepting. Sending to a service requires separate confirmation.',
+                    )
+                  : tr(
+                      'Review the tasks and instructions before running them on your Mac. Return the result by',
+                    ) +
+                    ' ' +
                     time(preview.until!) +
                     '.'}
               </div>
             )}
-            <CheckPlan preview={preview} launch={launch} onReady={allow} />
+            {pairing && (
+              <div className="stack compact">
+                <h3>{tr('Backup runner')}</h3>
+                <p>
+                  {tr(
+                    'If you reach your limit, a different service on your friend’s Mac will restart the entire workflow. It will then run on their Mac every day at {time} until permission expires or is revoked. The schedule pauses if the backup service also reaches its limit.',
+                    { time: schedule?.at },
+                  )}
+                </p>
+                {manualOnly ? (
+                  <p className="warning">{tr('Assign an agent to every step and update the schedule.')}</p>
+                ) : (
+                  <>
+                    <label>
+                      {tr('Permission duration')}
+                      <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+                        <option value={1}>{tr('24 hours')}</option>
+                        <option value={7}>{tr('7 days')}</option>
+                        <option value={30}>{tr('30 days')}</option>
+                      </select>
+                    </label>
+                    <strong>{tr('Allowed services')}</strong>
+                    <small>
+                      {tr('Select the services you trust. Your friend will choose one for all steps.')}
+                    </small>
+                    {(Object.keys(models) as Provider[])
+                      .filter((p) => preview.plan.steps.some((s) => s.agent?.provider !== p))
+                      .map((p) => (
+                        <label key={p} className="run-option">
+                          <input
+                            type="checkbox"
+                            checked={choices.includes(p)}
+                            onChange={(e) =>
+                              setChoices(e.target.checked ? [...choices, p] : choices.filter((c) => c !== p))
+                            }
+                          />
+                          <img src={models[p]} width={17} height={17} />
+                          {p}
+                        </label>
+                      ))}
+                  </>
+                )}
+                <div className="info">
+                  {tr(
+                    'Check titles, descriptions and instructions for secrets. Anyone with the link can see them until the first Mac connects. The link expires in 2 hours. Messages travel through the public EMQX server. Your webhook stays on your Mac.',
+                  )}
+                </div>
+              </div>
+            )}
+            {accepting && preview.reserve && (
+              <div className="stack compact">
+                <h3>{tr('Become a backup runner')}</h3>
+                <div className="info">
+                  {tr(
+                    'Once the owner reaches their limit, your Mac will run this workflow until {deadline}. Up to one run a day, on the owner’s schedule at {time} ({zone}). The first run may start as soon as the limit is reached. All responses automatically return to the owner.',
+                    {
+                      deadline: time(preview.reserve.expires),
+                      time: preview.reserve.at,
+                      zone: preview.reserve.zone,
+                    },
+                  )}
+                </div>
+                <label>
+                  {tr('My client for all steps')}
+                  <select
+                    value={provider}
+                    onChange={(e) => {
+                      setProvider(e.target.value as Provider)
+                      approve(false)
+                      allow(false)
+                    }}
+                  >
+                    {preview.reserve.choices.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </label>
+                <p>
+                  {tr(
+                    'This permission applies only to these tasks. Keep Flockwork open. You can revoke permission under Pipeline in this project.',
+                  )}
+                </p>
+              </div>
+            )}
+            <CheckPlan
+              key={accepting ? provider : intent}
+              preview={
+                accepting
+                  ? {
+                      ...preview,
+                      plan: {
+                        ...preview.plan,
+                        steps: preview.plan.steps.map((s) => ({
+                          ...s,
+                          agent: s.agent ? { ...s.agent, provider, name: provider } : null,
+                        })),
+                      },
+                    }
+                  : preview
+              }
+              launch={launch}
+              onReady={allow}
+            />
+            {accepting && (
+              <label className="run-option">
+                <input type="checkbox" checked={approved} onChange={(e) => approve(e.target.checked)} />
+                {tr(
+                  'I allow automatic runs using my subscription to {provider} and agree to send responses to the owner',
+                  { provider },
+                )}
+              </label>
+            )}
             {intent === 'schedule' && (
               <>
                 <label>
-                  Ежедневно · {data.timeZone}
+                  {tr('Daily ·')} {data.timeZone}
                   <input type="time" value={at} onChange={(e) => change(e.target.value)} />
                 </label>
                 {hook && preview.plan.steps.every((s) => s.agent) && (
                   <label className="run-option">
                     <input type="checkbox" checked={auto} onChange={(e) => send(e.target.checked)} />
-                    Автоматически отправлять все результаты на {hook}
+                    {tr('Automatically send all results to')} {hook}
                   </label>
                 )}
                 <p>
-                  Оставьте «Поток» включённым. Если Mac спит, запуск начнётся после пробуждения в тот же день.
-                  Изменение заданий приостановит расписание.
+                  {tr(
+                    'Keep Flockwork open. If your Mac is asleep, the run will start when it wakes up that day. Editing tasks pauses the schedule.',
+                  )}
                 </p>
               </>
             )}
@@ -757,12 +988,17 @@ export default function Pipeline() {
                   go(tab)
                 }}
               >
-                Назад
+                {tr('Back')}
               </button>
               <div className="spacer" />
               <button
                 className="primary"
-                disabled={!ready || (intent === 'schedule' && !at)}
+                disabled={
+                  !ready ||
+                  (intent === 'schedule' && !at) ||
+                  (pairing && (!choices.length || manualOnly)) ||
+                  (accepting && !approved)
+                }
                 onClick={submit}
               >
                 {commands[intent]}
@@ -777,10 +1013,7 @@ export default function Pipeline() {
               </div>
               <div className="stack compact">
                 <h3>{project.name}</h3>
-                <p>
-                  Каждый запуск начинает все шаги с нуля. Исходная доска сохранится. Ход работы виден на
-                  отдельной схеме.
-                </p>
+                <p>{tr('All steps will restart in a separate workflow. Your board will stay as it is.')}</p>
                 {current ? (
                   row(current)
                 ) : (
@@ -790,7 +1023,7 @@ export default function Pipeline() {
                     disabled={!project.tasks.length}
                   >
                     <Play />
-                    Подготовить запуск
+                    {tr('Prepare run')}
                   </button>
                 )}
               </div>
@@ -799,49 +1032,151 @@ export default function Pipeline() {
               <div className="row">
                 <CalendarClock size={19} />
                 <div className="spacer">
-                  <strong>{schedule?.enabled ? 'Ежедневно в ' + schedule.at : 'Ежедневный запуск'}</strong>
+                  <strong>{schedule?.enabled ? tr('Daily at') + ' ' + schedule.at : tr('Daily run')}</strong>
                   <small>
                     {data.timeZone}
-                    {schedule?.enabled && schedule.auto ? ' · с вебхуком' : ''}
+                    {schedule?.enabled
+                      ? schedule.auto
+                        ? ' ' + tr('· Webhook enabled')
+                        : ''
+                      : ' ' + tr('· Backup available')}
                   </small>
                 </div>
                 <button
                   className="secondary"
                   onClick={() => inspect('schedule')}
-                  disabled={!project.tasks.length}
+                  disabled={!project.tasks.length || reserve?.side === 'owner'}
                 >
-                  {schedule?.enabled ? 'Изменить' : 'Настроить'}
+                  {schedule?.enabled ? tr('Edit') : tr('Configure')}
                 </button>
               </div>
-              {schedule?.notice && <p className="warning">{schedule.notice}</p>}
+              {schedule?.notice && <p className="warning">{system(schedule.notice)}</p>}
               {schedule?.enabled && (
                 <button className="login" onClick={() => act('disable')}>
-                  Отключить расписание
+                  {tr('Disable schedule')}
                 </button>
               )}
             </div>
-            <button className="flow-row" onClick={() => go('exchange')}>
-              <Share2 size={19} />
-              <span className="spacer">
-                <strong>Передать другу</strong>
-                <small>Одна ссылка и совместный просмотр прогресса</small>
+            {(reserve || schedule?.enabled) && (
+              <div className="stack compact reserve-box">
+                <div className="row">
+                  <ShieldCheck size={20} />
+                  <strong className="spacer">{tr('Backup runner')}</strong>
+                  {reserve && (
+                    <b className={'reserve-state' + (reserve.notice || !reserve.approved ? ' pending' : '')}>
+                      {reserve.notice
+                        ? tr('Offline')
+                        : !reserve.approved
+                          ? tr('Waiting')
+                          : reserve.using
+                            ? tr('In progress')
+                            : tr('Connected')}
+                    </b>
+                  )}
+                </div>
+                {reserve ? (
+                  <>
+                    <p>
+                      {reserve.side === 'owner'
+                        ? reserve.approved
+                          ? tr('On your friend’s Mac')
+                          : tr('Share the link privately')
+                        : tr('On my Mac')}{' '}
+                      · {reserve.name} {tr('· Steps')} {reserve.count} ·{' '}
+                      {reserve.provider || reserve.choices.join(' / ')}
+                    </p>
+                    <small>
+                      {tr(
+                        'Daily at {time} ({zone}) · until {deadline}. Sending your friend’s responses to a webhook requires the owner’s approval.',
+                        { time: reserve.at, zone: reserve.zone, deadline: time(reserve.expires) },
+                      )}
+                    </small>
+                    {reserve.notice && <p className="warning">{system(reserve.notice)}</p>}
+                    {reserve.side === 'owner' && !reserve.approved && (
+                      <>
+                        {invite ? (
+                          <CopyBox value={invite} label={tr('Copy invitation')} />
+                        ) : (
+                          <button
+                            className="secondary"
+                            onClick={() => act('live-reserve-link', {}, (v) => setInvite(v.url))}
+                          >
+                            {tr('Show invitation')}
+                          </button>
+                        )}
+                        <small>
+                          {tr('Connect by {deadline}. Both Macs need the latest version of Flockwork.', {
+                            deadline: time(reserve.inviteUntil),
+                          })}
+                        </small>
+                      </>
+                    )}
+                    {reserve.side === 'owner' && reserve.using && !current && (
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          act('live-reserve-local', {}, () =>
+                            toast(
+                              tr('The next run will use your Mac. Your friend’s permission is still active.'),
+                            ),
+                          )
+                        }
+                      >
+                        {tr('Switch back to my Mac')}
+                      </button>
+                    )}
+                    <button
+                      className="secondary"
+                      onClick={() =>
+                        act('live-reserve-revoke', {}, () => {
+                          setInvite('')
+                          toast(tr('Backup disabled'))
+                        })
+                      }
+                    >
+                      {reserve.side === 'friend' ? tr('Revoke permission') : tr('Disable backup')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      {tr(
+                        'If you reach your limit, a friend can take over daily runs through a different service.',
+                      )}
+                    </p>
+                    <button className="secondary" onClick={() => inspect('live-reserve')}>
+                      {tr('Set up backup')}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            <button className="flow-row hook-link" aria-label={tr('Webhook')} onClick={() => go('hook')}>
+              <KeyRound size={17} />
+              <span className="spacer truncate">
+                {hook ? tr('Webhook ·') + ' ' + hook : tr('Send results to webhook')}
               </span>
-              <ChevronRight size={17} />
+              <ChevronRight size={16} />
             </button>
             {runs[0] && !current && (
               <div>
-                <h4>Последний запуск</h4>
+                <h4>{tr('Latest run')}</h4>
                 {row(runs[0])}
               </div>
             )}
           </>
         ) : tab === 'history' ? (
           <>
-            <p>Личные запуски в проекте «{project.name}». Откройте схему, чтобы посмотреть каждый ответ.</p>
+            <div className="row">
+              <strong className="spacer truncate">{project.name}</strong>
+              <button className="login" onClick={() => open('results')}>
+                {tr('Results archive')}
+              </button>
+            </div>
             {runs.length ? (
               <div>{runs.map(row)}</div>
             ) : (
-              <div className="info">Здесь появится ваш первый запуск.</div>
+              <div className="info">{tr('Your first run will appear here.')}</div>
             )}
           </>
         ) : tab === 'exchange' ? (
@@ -851,10 +1186,11 @@ export default function Pipeline() {
                 <Share2 size={21} />
               </div>
               <div className="stack compact">
-                <h3>Передать другу</h3>
+                <h3>{tr('Share with a friend')}</h3>
                 <p>
-                  Друг откроет ссылку в браузере и подтвердит запуск в «Потоке» на Mac. Его клиенты выполнят
-                  задания. Прогресс и ответы появятся на вашей схеме.
+                  {tr(
+                    'Your friend opens the link and confirms one run in Flockwork on their Mac. Progress and responses appear in your workflow.',
+                  )}
                 </p>
                 <button
                   className="primary"
@@ -862,13 +1198,13 @@ export default function Pipeline() {
                   onClick={() => inspect('live-create')}
                 >
                   <Link2 />
-                  Подготовить ссылку
+                  {tr('Prepare link')}
                 </button>
               </div>
             </div>
             <div className="inline muted">
               <LockKeyhole size={17} />
-              Доступы к сервисам остаются в Связке ключей на вашем Mac.
+              {tr('Service credentials stay in Keychain on your Mac.')}
             </div>
             <form
               className="stack compact"
@@ -877,69 +1213,79 @@ export default function Pipeline() {
                 void fromLink(paste)
               }}
             >
-              <label>Получили ссылку?</label>
+              <label>{tr('Got a link?')}</label>
               <div className="row">
                 <input
-                  aria-label="Ссылка Потока"
+                  aria-label={tr('Flockwork link')}
                   value={paste}
-                  placeholder="Вставьте ссылку сюда"
+                  placeholder={tr('Paste the link here')}
                   onChange={(e) => setPaste(e.target.value)}
                   autoComplete="off"
                 />
                 <button className="secondary" disabled={!paste.trim()}>
-                  Открыть
+                  {tr('Open')}
                 </button>
               </div>
             </form>
-            <div className="stack compact">
-              <small>Если нет связи, можно обменяться файлами .potok</small>
-              <button
-                className="secondary"
-                disabled={!project.tasks.length}
-                onClick={() => inspect('export')}
-              >
-                <Download />
-                Подготовить копию
-              </button>
-              <input
-                ref={input}
-                type="file"
-                accept=".potok"
-                aria-label="Файл Потока"
-                hidden
-                style={{ display: 'none' }}
-                onChange={async (e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  if (!file) return
-                  if (file.size > 15000000) return fail('Файл больше 15 МБ.')
-                  try {
-                    inspect('import', JSON.parse(await file.text()))
-                  } catch {
-                    fail('Не удалось прочитать файл Потока.')
-                  }
-                }}
-              />
-              <button className="secondary" onClick={() => input.current?.click()}>
-                <FileUp />
-                Открыть файл .potok
-              </button>
-            </div>
+            <details className="flow-more">
+              <summary>{tr('Exchange .potok files')}</summary>
+              <div className="stack compact">
+                <button
+                  className="secondary"
+                  disabled={!project.tasks.length}
+                  onClick={() => inspect('export')}
+                >
+                  <Download />
+                  {tr('Prepare copy')}
+                </button>
+                <input
+                  ref={input}
+                  type="file"
+                  accept=".potok"
+                  aria-label={tr('Flockwork file')}
+                  hidden
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0]
+                    e.target.value = ''
+                    if (!file) return
+                    if (file.size > 15000000) return fail(tr('File exceeds 15 MB.'))
+                    try {
+                      inspect('import', JSON.parse(await file.text()))
+                    } catch {
+                      fail(tr('Couldn’t read the Flockwork file.'))
+                    }
+                  }}
+                />
+                <button className="secondary" onClick={() => input.current?.click()}>
+                  <FileUp />
+                  {tr('Open .potok file')}
+                </button>
+              </div>
+            </details>
             {!!grants.length && (
               <div className="stack compact">
-                <h4>Ожидают ответа · {grants.length}</h4>
+                <h4>
+                  {tr('Awaiting response ·')} {grants.length}
+                </h4>
                 {grants.map((a) => (
                   <div className="row" key={a.id}>
                     <span className="spacer">
                       <b>{a.name}</b>
-                      <small>До {time(a.until)}</small>
+                      <small>
+                        {tr('Until')} {time(a.until)}
+                      </small>
                     </span>
                     <button className="danger" onClick={() => act('revoke', { id: a.id })}>
-                      Отозвать
+                      {tr('Revoke')}
                     </button>
                   </div>
                 ))}
-                <p>После отзыва принять ответы нельзя. Скачанный файл останется у получателя.</p>
+                <p>
+                  {tr(
+                    'You can’t accept responses after revoking access. The recipient keeps any downloaded files.',
+                  )}
+                </p>
               </div>
             )}
           </>
@@ -950,11 +1296,11 @@ export default function Pipeline() {
                 <LockKeyhole size={22} />
               </div>
               <div className="stack compact">
-                <h3>Отправка с вашего Mac</h3>
+                <h3>{tr('Webhook from your Mac')}</h3>
                 <p>
-                  Вебхук принимает названия и ответы всех шагов через HTTPS POST. Адрес и токен хранятся в
-                  Связке ключей macOS. Агентам и другу они недоступны. Ответы друга отправляются только с
-                  вашего подтверждения.
+                  {tr(
+                    'The webhook receives all step titles and responses via HTTPS POST. Your Mac stores the URL and token in Keychain. Agents and friends can’t access them. Your friend’s responses are sent only after you confirm.',
+                  )}
                 </p>
               </div>
             </div>
@@ -967,7 +1313,7 @@ export default function Pipeline() {
                     disconnect ? act('unhook', {}, () => setDisconnect(false)) : setDisconnect(true)
                   }
                 >
-                  {disconnect ? 'Удалить из Связки ключей?' : 'Отключить'}
+                  {disconnect ? tr('Remove from Keychain?') : tr('Disconnect')}
                 </button>
               </div>
             ) : (
@@ -979,12 +1325,12 @@ export default function Pipeline() {
                   const form = e.currentTarget
                   void act('hook', { hook: Object.fromEntries(new FormData(form)) }, () => {
                     form.reset()
-                    toast('Вебхук подключён')
+                    toast(tr('Webhook connected'))
                   })
                 }}
               >
                 <label>
-                  Адрес вебхука
+                  {tr('Webhook URL')}
                   <input
                     type="url"
                     name="url"
@@ -994,20 +1340,20 @@ export default function Pipeline() {
                   />
                 </label>
                 <label>
-                  Bearer-токен сервиса
+                  {tr('Service bearer token')}
                   <input
                     name="token"
                     type="password"
                     autoComplete="new-password"
                     required
                     maxLength={4096}
-                    placeholder="Только токен, без слова Bearer"
+                    placeholder={tr('Token only, without “Bearer”')}
                   />
                 </label>
-                <small>Используйте отдельный токен с правом отправки только в этот сервис.</small>
+                <small>{tr('Use a dedicated token that can only send data to this service.')}</small>
                 <button className="primary">
                   <KeyRound />
-                  Сохранить в Связке ключей
+                  {tr('Save to Keychain')}
                 </button>
               </form>
             )}

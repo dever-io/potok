@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -9,17 +9,23 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'"
     />
-    <title>Поток · Запуск по приглашению</title>
+    <title>Flockwork · Run invitation</title>
     <meta
       name="description"
-      content="Проверьте шаги в приложении «Поток» на Mac и подтвердите запуск через своих агентов."
+      content="Review the steps in Flockwork on your Mac and confirm a run with your agents."
     />
     <link rel="icon" href="./potok.svg" />
     <script src="./invite.js"></script>
     <link rel="stylesheet" href="./invite.css" />
   </head>
   <body>
-    <header><img src="./potok.svg" alt="" width="33" height="33" />Поток</header>
+    <header>
+      <img src="./potok.svg" alt="" width="33" height="33" />Flockwork
+      <select id="language" aria-label="Language">
+        <option value="en" lang="en">English</option>
+        <option value="ru" lang="ru">Русский</option>
+      </select>
+    </header>
     <main>
       <div class="art" aria-hidden="true">
         <svg class="wires" viewBox="0 0 380 208" fill="none">
@@ -60,46 +66,63 @@
         ></span>
       </div>
       <section>
-        <h1 id="heading">Запуск по приглашению</h1>
-        <p id="intro">На Mac с приложением «Поток» вставьте ссылку, которую прислал владелец пайплайна.</p>
-        <noscript
-          >Включите JavaScript или вставьте приглашение в разделе «Пайплайн» → «Передача» в
-          приложении.</noscript
+        <h1 id="heading" data-ru="Запуск по приглашению">Run invitation</h1>
+        <p
+          id="intro"
+          data-ru="На Mac с приложением Flockwork вставьте ссылку, которую прислал владелец пайплайна."
         >
+          On a Mac with Flockwork installed, paste the link sent by the pipeline owner.
+        </p>
+        <noscript>Enable JavaScript or paste the invitation into Pipeline → Transfer in Flockwork.</noscript>
         <form id="invite" hidden>
           <div id="entry">
-            <label for="link">Ссылка на запуск</label>
+            <label for="link" data-ru="Ссылка на запуск">Run link</label>
             <input
               type="text"
               id="link"
               maxlength="512"
               autocomplete="off"
-              placeholder="Вставьте ссылку из сообщения"
+              placeholder="Paste the link from your message"
               autocapitalize="off"
               spellcheck="false"
               required
             />
             <div id="error" role="alert"></div>
           </div>
-          <button id="open" type="submit"><img src="./potok.svg" alt="" />Открыть в «Потоке»</button>
+          <button id="open" type="submit">
+            <img src="./potok.svg" alt="" /><span data-ru="Открыть в Flockwork">Open in Flockwork</span>
+          </button>
         </form>
-        <div id="help" role="status" hidden>
-          Разрешите браузеру открыть «Поток». Проверьте задания и нажмите «Запустить» в приложении.
+        <div
+          id="help"
+          role="status"
+          hidden
+          data-ru="Разрешите браузеру открыть Flockwork. Проверьте задания и нажмите «Запустить» в приложении."
+        >
+          Allow the browser to open Flockwork. Review the tasks and select “Start run” in the app.
         </div>
-        <button type="button" class="plain" id="local" hidden>Приложение уже открыто</button>
+        <button type="button" class="plain" id="local" hidden data-ru="Приложение уже открыто">
+          App already open
+        </button>
         <details>
-          <summary>Как запустить в первый раз?</summary>
-          <p>
-            Попросите у владельца приложение «Поток» для Mac с Apple Silicon. Распакуйте архив и откройте
-            приложение. Нужны клиенты для тех агентов, которые есть в задании.
+          <summary data-ru="Как запустить в первый раз?">How do I get started?</summary>
+          <p
+            data-ru="Попросите у владельца приложение Flockwork для Mac с Apple Silicon. Распакуйте архив и откройте приложение. Нужны клиенты для тех агентов, которые есть в задании."
+          >
+            Ask the owner for Flockwork for Mac with Apple silicon. Unzip and open the app. Install the
+            clients for the agents used in this workflow.
           </p>
-          <p>
-            Для ChatGPT нужен Codex CLI, для Claude — Claude Code, для Grok — Grok CLI. «Поток» проверит вход
-            перед запуском. Лимиты списываются по условиям ваших тарифов.
+          <p
+            data-ru="Для ChatGPT нужен Codex CLI, для Claude — Claude Code, для Grok — Grok CLI. Flockwork проверит вход перед запуском. Лимиты списываются по условиям ваших тарифов."
+          >
+            ChatGPT uses Codex CLI, Claude uses Claude Code and Grok uses Grok CLI. Flockwork checks sign-in
+            before the run. Your subscription limits apply.
           </p>
-          <p>
-            Если ссылка не открывается, вставьте её в «Пайплайн» → «Передача» в приложении. Владелец должен
-            оставаться на связи. Ссылка действует два часа с момента создания.
+          <p
+            data-ru="Если ссылка не открывается, вставьте её в «Пайплайн» → «Передача» в приложении. Владелец должен оставаться на связи. Ссылка действует два часа с момента создания."
+          >
+            If the link won’t open, paste it into Pipeline → Transfer in the app. The owner needs to stay
+            online. The link expires two hours after creation.
           </p>
         </details>
       </section>
@@ -117,7 +140,9 @@
         <rect x="5" y="10" width="14" height="11" rx="3" />
         <path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2" />
       </svg>
-      Личные ключи остаются на ваших устройствах
+      <span data-ru="Личные ключи остаются на ваших устройствах"
+        >Your personal keys stay on your devices</span
+      >
     </footer>
   </body>
 </html>

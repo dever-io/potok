@@ -1,0 +1,34 @@
+{
+  "name": "First steps in Flockwork",
+  "plan": [
+    {
+      "title": "Write a hint for the first launch",
+      "description": "Creating tasks saves cards without running them. If a personal agent is set up and assigned, open its task and choose “Run agent”. Write two short alternatives, up to 140 characters each.",
+      "specialty": "writer",
+      "depends": []
+    },
+    {
+      "title": "Identify likely misunderstandings",
+      "description": "Creating tasks saves cards. A personal agent needs to be set up, assigned and started separately from a card with “Run agent”. Identify two likely misunderstandings and suggest wording for each.",
+      "specialty": "reader",
+      "depends": []
+    },
+    {
+      "title": "Produce one clear hint",
+      "description": "Compare the two drafts and both risks. Return a single hint under 140 characters including the exact button name “Run agent”. Mention any missing inputs.",
+      "specialty": "editor",
+      "depends": [
+        1,
+        2
+      ]
+    },
+    {
+      "title": "Check the hint on the board",
+      "description": "Check the button label on an assigned card without running it. Approve the final wording or specify one correction.",
+      "specialty": "human",
+      "depends": [
+        3
+      ]
+    }
+  ]
+}

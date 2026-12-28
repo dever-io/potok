@@ -1,14 +1,21 @@
+import { canChoose, chooseFolder, localFolders, folderFor, verifyFolder } from './workfolders.mjs'
+import { execFile } from 'node:child_process'
 import { liveAction, initializeLive, invitation } from './live.mjs'
 import { pipelineStatus, pipelineAction, runView, initializePipelines } from './pipelines.mjs'
+import { onlineEnabled, lookupFor } from './skillLookup.mjs'
 import { initializeRunner } from './runner.mjs'
 import { probe, signIn, updateGrok } from './clients.mjs'
 import express from 'express'
+import messages from '../src/system.json' with { type: 'json' }
 import { resolve } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import { db, events, hash, check, newSession, snapshot, commit } from './store.mjs'
 import { mutate } from './actions.mjs'
 import { serveMcp } from './mcp.mjs'
 import { downloadFiles, importFiles, personalFiles } from './projectFiles.mjs'
+import { revise, applyRevision } from './revisions.mjs'
+import { plan } from './planner.mjs'
+import { initializeResults, results } from './results.mjs'
 
 const port = Number(process.env.PORT || 4317)
 const host = '127.0.0.1'
@@ -53,6 +60,7 @@ async function share(enable) {
   }
 }
 app.use((req, res, next) => {
+  req.language = req.get('accept-language') === 'ru' ? 'ru' : 'en'
   const origin = req.get('origin')
   check(allowed.has(req.hostname), 'Недопустимый адрес сервера', 403)
   check(!origin || origin === req.protocol + '://' + req.get('host'), 'Недопустимый источник запроса', 403)
@@ -102,11 +110,14 @@ function data(req, userId = req.userId) {
   const canLaunch = req.local && db.teams.some((g) => g.demo && g.owner === userId)
   return {
     ...snapshot(userId),
+    ...(canLaunch && canChoose && { workfolders: localFolders(db, userId) }),
     pipelines: canLaunch ? pipelineStatus(userId) : [],
     fileProjects: canLaunch ? personalFiles(userId).map((a) => a.projectId) : [],
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     local: req.local,
     canLaunch,
+    onlineSkills: canLaunch && onlineEnabled(userId),
+    offlineOnly: process.env.FLOCKWORK_OFFLINE === '1',
     lanAddress: req.local && !dev ? address : undefined,
     shareOrigin: req.local && lan ? 'http://' + address + ':' + port : undefined,
   }
@@ -155,6 +166,67 @@ app.get('/api/events', (req, res) => {
     clearInterval(interval)
   })
 })
+app.use('/api/skills', (req, _res, next) => {
+  check(
+    req.device && req.get('origin') === req.protocol + '://' + req.get('host'),
+    'Только с локальной доски.',
+    403,
+  )
+  next()
+})
+app.post('/api/skills/settings', (req, res) => {
+  const enabled = req.body?.enabled
+  check(
+    typeof enabled === 'boolean' && !(enabled && process.env.FLOCKWORK_OFFLINE === '1'),
+    'Недопустимый тип запуска.',
+  )
+  commit((s) => {
+    const ids = new Set(s.offlineSkills)
+    if (enabled) ids.delete(req.userId)
+    else ids.add(req.userId)
+    s.offlineSkills = [...ids]
+  })
+  res.json({ data: data(req) })
+})
+app.post('/api/skills/preview', async (req, res) => {
+  const { title, description = '' } = req.body || {}
+  check(
+    typeof title === 'string' &&
+      title.length <= 400 &&
+      typeof description === 'string' &&
+      description.length <= 12000 &&
+      (title.trim() || description.trim()),
+    'Проверьте поля формы, длину текста и идентификаторы',
+  )
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const { online } = await lookupFor(req.userId, { title, description }, controller.signal)
+  if (!res.destroyed) res.json(online)
+})
+app.post('/api/workfolder', async (req, res) => {
+  check(
+    req.device && req.get('origin') === req.protocol + '://' + req.get('host'),
+    'Только с локальной доски.',
+    403,
+  )
+  if (req.body.action === 'choose') return res.json(await chooseFolder(req.userId))
+  check(
+    req.body.action === 'show' && Object.hasOwn(localFolders(db, req.userId), req.body.projectId),
+    'Нет доступа к проекту.',
+    403,
+  )
+  const path = verifyFolder(folderFor(db, req.userId, req.body.projectId))
+  await new Promise((done, fail) => execFile('/usr/bin/open', [path], (e) => (e ? fail(e) : done())))
+  res.json({ ok: true })
+})
+app.post('/api/plan', plan)
+app.post('/api/revise', revise)
+app.post('/api/apply-revision', (req, res) => {
+  applyRevision(req)
+  res.json({ data: data(req) })
+})
+app.get('/api/results/:projectId', results)
+app.get('/api/results/:projectId/:itemId/:file', results)
 app.get('/api/project-files/:id', downloadFiles)
 app.post(
   '/api/project-files',
@@ -216,7 +288,12 @@ app.post('/api/:action', (req, res) => {
   const { autoRun, ...input } = req.body
   check(autoRun === undefined || typeof autoRun === 'boolean', 'Некорректный режим запуска.')
   const device = req.device && req.get('origin') === req.protocol + '://' + req.get('host')
-  const value = mutate(req.params.action, input, { userId: req.userId, device, autoRun })
+  const value = mutate(req.params.action, input, {
+    userId: req.userId,
+    device,
+    autoRun,
+    language: req.language,
+  })
   res.json({ value, data: data(req) })
 })
 app.use('/api', (_, res) => res.sendStatus(404))
@@ -234,14 +311,19 @@ if (dev) {
 }
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err)
-  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Некорректный JSON.' })
+  const report = (error) =>
+    res.status(err.status || 500).json({
+      error: req.language === 'ru' || !Object.hasOwn(messages, error) ? error : messages[error],
+    })
+  if (err.type === 'entity.parse.failed') return report('Некорректный JSON.')
   if (!err.status) console.error(err)
-  res.status(err.status || 500).json({ error: err.status ? err.message : 'Внутренняя ошибка сервера' })
+  report(err.status ? err.message : 'Внутренняя ошибка сервера')
 })
 app.listen(port, host, (error) => {
   if (error) throw error
+  initializeResults()
   initializeLive()
   initializeRunner()
   initializePipelines()
-  console.log('Поток · http://' + host + ':' + port)
+  console.log('Flockwork · http://' + host + ':' + port)
 })

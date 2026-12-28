@@ -1,7 +1,11 @@
+import { setFolder, confirmedFolder } from './workfolders.mjs'
+import { assignment } from './taskSkills.mjs'
+import { specialtyKeys } from '../src/specialties.js'
 import { busy, queue, stop } from './runner.mjs'
 import { arrange } from '../src/layout.js'
 import { z } from 'zod'
-import experiments from './experiments.json' with { type: 'json' }
+import englishExamples from './experiments.json' with { type: 'json' }
+import russianExamples from './experiments.ru.json' with { type: 'json' }
 import { check, commit, db, hash, id, log, project, secret, task, team } from './store.mjs'
 
 const key = z.string().regex(/^[a-f0-9]{16}$/)
@@ -17,7 +21,11 @@ const inProject = { projectId: key }
 const target = { ...inProject, taskId: key }
 const version = z.number().int().positive().optional()
 const create = { title: label, description: text.optional(), assignee: key.nullable().optional() }
-const agentFields = { name: label, instructions: text.optional() }
+const agentFields = {
+  name: label,
+  instructions: text.optional(),
+  specialty: z.enum(specialtyKeys).nullable().optional(),
+}
 const list = z.array(key).max(500)
 const actions = {}
 const define = (name, access, description, fields, run) => {
@@ -25,7 +33,7 @@ const define = (name, access, description, fields, run) => {
 }
 export { actions }
 
-function validateGraph(p, g) {
+export function validateGraph(p, g) {
   const path = new Set(),
     visited = new Set()
   const visit = (t) => {
@@ -79,13 +87,15 @@ function removeAgent(s, g, a) {
   s.tokens = s.tokens.filter((k) => k.agentId !== a.id)
 }
 
-define('rename_profile', 'web', 'Изменить имя', { name: label }, ({ s, userId }, a) => {
-  s.users.find((u) => u.id === userId).name = a.name
+define('rename_profile', 'web', 'Change your name', { name: label }, ({ s, userId }, a) => {
+  const user = s.users.find((u) => u.id === userId)
+  user.name = a.name
+  user.defaultName = false
 })
 define(
   'create_team',
   'global',
-  'Создать команду с первым проектом',
+  'Create a team with its first project',
   { name: label, first: label },
   ({ s, userId }, a) => {
     const g = team(userId, a.name, a.first)
@@ -93,7 +103,7 @@ define(
     return { id: g.id }
   },
 )
-define('rename_team', 'manage', 'Переименовать свою команду', { name: label }, ({ g, admin, record }, a) => {
+define('rename_team', 'manage', 'Rename your team', { name: label }, ({ g, admin, record }, a) => {
   admin()
   g.name = a.name
   record('Новое имя команды · ' + g.name)
@@ -101,7 +111,7 @@ define('rename_team', 'manage', 'Переименовать свою коман�
 define(
   'invite_member',
   'manage',
-  'Создать одноразовое приглашение на 24 часа для всех проектов команды',
+  'Create a single-use invitation to all team projects, valid for 24 hours',
   { projectId: key.optional() },
   ({ s, g, record, p }) => {
     const code = secret()
@@ -114,7 +124,7 @@ define(
 define(
   'remove_member',
   'manage',
-  'Удалить участника и отозвать его доступ к команде',
+  'Remove a member and revoke their team access',
   { userId: key },
   ({ s, g, admin, record }, a) => {
     admin()
@@ -123,8 +133,14 @@ define(
       'Нельзя удалить владельца или неизвестного участника',
     )
     const leaving = (f) => f.teamId === g.id && f.userId === a.userId
-    for (const f of s.pipelines?.filter(leaving) || []) if (f.hook) (s.orphanedHooks ??= []).push(f.hook.id)
+    for (const f of s.pipelines?.filter(leaving) || []) {
+      for (const item of [f.hook, f.reserve]) if (item) (s.orphanedHooks ??= []).push(item.id)
+    }
     if (s.pipelines) s.pipelines = s.pipelines.filter((f) => !leaving(f))
+    if (s.workfolders)
+      s.workfolders = s.workfolders.filter(
+        (f) => f.userId !== a.userId || !g.projects.some((p) => p.id === f.projectId),
+      )
     if (s.archives) s.archives = s.archives.filter((a) => !leaving(a))
     unassign(g, a.userId)
     for (const agent of g.agents.filter((i) => i.owner === a.userId)) removeAgent(s, g, agent)
@@ -134,7 +150,7 @@ define(
     record('Удалён участник · ' + s.users.find((u) => u.id === a.userId).name)
   },
 )
-define('create_project', 'manage', 'Создать проект', { name: label, color }, ({ g, record }, a) => {
+define('create_project', 'manage', 'Create project', { name: label, color }, ({ g, record }, a) => {
   const item = project(a.name, a.color)
   g.projects.push(item)
   record('Создан проект · ' + item.name)
@@ -143,7 +159,7 @@ define('create_project', 'manage', 'Создать проект', { name: label,
 define(
   'import_project',
   'manage',
-  'Создать проект из проверенного списка до 100 задач. Исполнители не назначаются, запусков нет.',
+  'Create a project from up to 100 reviewed tasks. Tasks are unassigned and won’t start automatically.',
   {
     name: label,
     tasks: z
@@ -173,11 +189,72 @@ define(
     return { id: p.id }
   },
 )
-define('open_experiments', 'web', 'Открыть пример с сохранёнными ответами', {}, ({ s, userId }) => {
+define(
+  'apply_plan',
+  'manage',
+  'Add a reviewed plan to projectId or a new project named name. Use 1-based indices of earlier steps for depends. Tasks won’t start automatically.',
+  {
+    name: label.optional(),
+    projectId: key.optional(),
+    plan: z
+      .array(
+        z.strictObject({
+          title: label,
+          description: z.string().trim().max(1500),
+          assignee: key.nullable(),
+          skill: z.enum(specialtyKeys).optional(),
+          depends: z.array(z.int().positive()).max(19),
+        }),
+      )
+      .min(1)
+      .max(20),
+  },
+  ({ g, p, actor }, { name, plan }) => {
+    check(Boolean(p) !== Boolean(name), 'Выберите проект или задайте название нового.')
+    if (!p) {
+      check(
+        !g.projects.some((i) => i.name.toLowerCase() === name.toLowerCase()),
+        'Такой проект уже есть. Измените название.',
+      )
+      p = project(name, 'purple')
+      g.projects.push(p)
+    }
+    const tasks = []
+    for (const step of plan) {
+      check(
+        step.depends.every((n) => n <= tasks.length) && new Set(step.depends).size === step.depends.length,
+        'Проверьте порядок и связи задач.',
+      )
+      tasks.push(
+        task(
+          step.title,
+          step.assignee,
+          0,
+          0,
+          step.description,
+          step.depends.map((n) => tasks[n - 1].id),
+        ),
+      )
+      if (step.skill && g.agents.some((a) => a.id === step.assignee)) tasks.at(-1).skill = step.skill
+    }
+    validateGraph({ tasks }, g)
+    layout({ tasks })
+    const offset = [...p.tasks, ...p.notes].reduce((y, item) => Math.max(y, item.y + 290), 0)
+    for (const t of tasks) {
+      t.y += offset
+      p.tasks.push(t)
+    }
+    log(g, actor, 'Добавлен план · ' + tasks.length + ' задач', p)
+    return { id: p.id, taskIds: tasks.map((t) => t.id) }
+  },
+)
+define('open_experiments', 'web', 'Open a sample with saved responses', {}, ({ s, userId, language }) => {
   // A separate team keeps the sample and its blank agent profile out of shared projects.
   let group = s.teams.find((g) => g.owner === userId && g.projects.some((p) => p.example === 'formats'))
   if (!group) {
-    group = team(userId, 'Примеры', 'Пять экспериментов')
+    const ru = language === 'ru'
+    const experiments = ru ? russianExamples : englishExamples
+    group = team(userId, ru ? 'Примеры' : 'Examples', ru ? 'Пять экспериментов' : 'Five experiments')
     const p = group.projects[0]
     p.example = 'formats'
     const agent = { id: id(), owner: userId, name: 'ChatGPT', provider: 'ChatGPT', instructions: '' }
@@ -204,17 +281,18 @@ define('open_experiments', 'web', 'Открыть пример с сохранё
 define(
   'update_project',
   'manage',
-  'Изменить название и цвет проекта',
-  { ...inProject, name: label, color },
+  'Change project name and color',
+  { ...inProject, name: label, color, requireReview: z.boolean().optional() },
   ({ p, record }, a) => {
     Object.assign(p, { name: a.name, color: a.color })
+    if (a.requireReview !== undefined) p.requireReview = a.requireReview
     record('Обновлён проект · ' + p.name)
   },
 )
 define(
   'delete_project',
   'manage',
-  'Удалить проект со всеми задачами',
+  'Delete the project and all its tasks',
   inProject,
   ({ s, p, g, admin, record }) => {
     admin()
@@ -222,11 +300,15 @@ define(
     check(
       !flows.some(
         (f) =>
-          f.hook || f.schedule?.enabled || f.runs.some((r) => r.tasks.some(busy) || r.delivery === 'sending'),
+          f.hook ||
+          f.reserve ||
+          f.schedule?.enabled ||
+          f.runs.some((r) => r.tasks.some(busy) || r.delivery === 'sending'),
       ),
-      'Сначала отключите вебхук, расписание и остановите запуски пайплайна.',
+      'Сначала отключите резерв, вебхук, расписание и остановите запуски пайплайна.',
     )
     if (s.pipelines) s.pipelines = s.pipelines.filter((f) => f.projectId !== p.id)
+    if (s.workfolders) s.workfolders = s.workfolders.filter((f) => f.projectId !== p.id)
     if (s.archives) s.archives = s.archives.filter((a) => a.projectId !== p.id)
     check(!p.tasks.some(busy), 'Сначала остановите запуски в проекте.')
     check(g.projects.length > 1, 'Единственный проект удалить нельзя')
@@ -237,7 +319,7 @@ define(
 define(
   'create_agent',
   'manage',
-  'Добавить свой профиль агента',
+  'Add your agent profile',
   { ...agentFields, provider: z.enum(['ChatGPT', 'Claude', 'Grok']) },
   ({ g, userId, record }, a) => {
     const profile = { id: id(), owner: userId, instructions: '', ...a }
@@ -249,7 +331,7 @@ define(
 define(
   'update_agent',
   'manage',
-  'Изменить своего агента',
+  'Edit your agent',
   { ...agentFields, agentId: key },
   ({ agent, record, g }, a) => {
     check(
@@ -258,13 +340,14 @@ define(
     )
     agent.name = a.name
     agent.instructions = a.instructions || ''
+    if (a.specialty !== undefined) agent.specialty = a.specialty
     record('Обновлён агент · ' + agent.name)
   },
 )
 define(
   'delete_agent',
   'manage',
-  'Удалить профиль своего агента и отозвать его ключ',
+  'Delete your agent profile and revoke its key',
   { agentId: key },
   ({ s, g, agent, record }) => {
     removeAgent(s, g, agent)
@@ -274,7 +357,7 @@ define(
 define(
   'issue_token',
   'web',
-  'Выпустить новый ключ',
+  'Issue a new key',
   { agentId: key.optional() },
   ({ s, g, userId, agent, record }) => {
     const token = 'ptk_' + secret()
@@ -295,7 +378,7 @@ define(
     return { token, id: entry.id }
   },
 )
-define('revoke_token', 'web', 'Отозвать ключ', { tokenId: key }, ({ s, g, userId, record }, a) => {
+define('revoke_token', 'web', 'Revoke key', { tokenId: key }, ({ s, g, userId, record }, a) => {
   const k = s.tokens.find((k) => k.id === a.tokenId && k.teamId === g.id && k.userId === userId)
   check(k, 'Ключ не найден')
   s.tokens = s.tokens.filter((i) => i !== k)
@@ -304,7 +387,7 @@ define('revoke_token', 'web', 'Отозвать ключ', { tokenId: key }, ({ 
 define(
   'create_task',
   'manage',
-  'Создать карточку. depends — ID предшественников',
+  'Create a task card. Set depends to the IDs of previous tasks.',
   { ...inProject, ...create, depends: list.optional(), position: z.object(point).optional() },
   ({ p, record }, a) => {
     const { x, y } = a.position || position(p, a.depends)
@@ -315,46 +398,19 @@ define(
   },
 )
 define(
-  'split_task',
-  'manage',
-  'Разбить незавершённую задачу на параллельные этапы. Исходная задача будет ждать их завершения',
-  { ...target, version, parts: z.array(z.object(create)).min(1).max(12) },
-  ({ p, t, record }, a) => {
-    check(t.status !== 'done', 'Верните задачу в очередь перед разделением')
-    const parts = a.parts.map((part, index) =>
-      task(part.title, part.assignee ?? null, t.x, t.y + index * 218, part.description, [...t.depends]),
-    )
-    p.tasks.push(...parts)
-    delete t.execution
-    t.depends = parts.map((i) => i.id)
-    layout(p)
-    t.version++
-    t.status = 'todo'
-    t.progress = 0
-    record('Задача разделена на этапы · ' + t.title)
-    return parts
-  },
-)
-define(
   'update_task',
   'manage',
-  'Изменить поля, исполнителя, статус, зависимости или результат. Укажите version для защиты от перезаписи',
+  'Update work status, progress or result only. Project structure is changed via project instructions.',
   {
     ...target,
     version,
-    ...z.object(create).partial().shape,
     status: status.optional(),
     progress: z.number().int().min(0).max(100).optional(),
-    depends: list.optional(),
     result: z.string().trim().max(120000).optional(),
   },
   ({ p, t, record }, a) => {
     const { taskId, projectId, version, ...changes } = a
-    if (
-      (t.assignee !== changes.assignee && 'assignee' in changes) ||
-      (a.status && a.status !== t.status && a.status !== 'done')
-    )
-      delete t.execution
+    if (a.status && a.status !== t.status && a.status !== 'done') delete t.execution
     Object.assign(t, changes)
     if (t.status === 'todo') t.progress = 0
     if (t.status === 'done' || t.status === 'review') t.progress = 100
@@ -365,34 +421,17 @@ define(
     return t
   },
 )
-define('delete_task', 'manage', 'Удалить задачу и её связи', { ...target, version }, ({ p, t, record }) => {
-  check(
-    !p.tasks.some((next) => busy(next) && next.depends.includes(t.id)),
-    'Сначала остановите зависимые запуски.',
-  )
-  p.tasks = p.tasks.filter((i) => i !== t)
-  for (const next of p.tasks)
-    if (next.depends.includes(t.id)) {
-      next.depends = next.depends.filter((v) => v !== t.id)
-      next.version++
-    }
-  record('Удалена задача · ' + t.title)
-})
 function layout(p) {
   const byId = new Map(p.tasks.map((t) => [t.id, t]))
   for (const { id, x, y } of arrange(p.tasks)) Object.assign(byId.get(id), { x, y })
 }
-define(
-  'arrange_tasks',
-  'manage',
-  'Автоматически разложить задачи слева направо по зависимостям',
-  inProject,
-  ({ p }) => layout(p),
+define('arrange_tasks', 'manage', 'Arrange tasks from left to right by dependency', inProject, ({ p }) =>
+  layout(p),
 )
 define(
   'move_nodes',
   'manage',
-  'Изменить расположение карточек и заметок на схеме',
+  'Move task cards and notes on the board',
   {
     ...inProject,
     positions: z
@@ -412,7 +451,7 @@ define(
 define(
   'save_note',
   'manage',
-  'Добавить или изменить заметку на схеме',
+  'Add or edit a note on the board',
   { ...inProject, ...point, noteId: key.optional(), text: text.min(1).max(800) },
   ({ p, record }, a) => {
     const note = a.noteId ? p.notes.find((n) => n.id === a.noteId) : { id: id() }
@@ -423,14 +462,14 @@ define(
     return note
   },
 )
-define('delete_note', 'manage', 'Удалить заметку', { ...inProject, noteId: key }, ({ p, record }, a) => {
+define('delete_note', 'manage', 'Delete note', { ...inProject, noteId: key }, ({ p, record }, a) => {
   p.notes = p.notes.filter((n) => n.id !== a.noteId)
   record('Удалена заметка')
 })
 define(
   'comment_task',
   'work',
-  'Оставить комментарий',
+  'Post a comment',
   { ...target, text: text.min(1) },
   ({ t, actor, record }, a) => {
     t.comments.push({ id: id(), actor, text: a.text, at: Date.now() })
@@ -440,7 +479,7 @@ define(
 define(
   'claim_task',
   'work',
-  'Начать назначенную задачу без незакрытых зависимостей. Возвращает задание и результаты предшественников',
+  'Start an assigned task with no outstanding dependencies. Returns the assignment, relevant skill instructions and previous results.',
   target,
   ({ p, t, record, agent }) => {
     check(t.status === 'todo', 'Задача уже взята или завершена')
@@ -451,7 +490,7 @@ define(
     record('В работе · ' + t.title)
     return {
       task: t,
-      instructions: agent?.instructions,
+      ...(agent ? assignment(t, agent) : {}),
       inputs: p.tasks
         .filter((i) => t.depends.includes(i.id))
         .map((i) => ({ title: i.title, result: i.result })),
@@ -461,7 +500,7 @@ define(
 define(
   'report_progress',
   'work',
-  'Сообщить о ходе работы',
+  'Report progress',
   { ...target, progress: z.number().int().min(0).max(99), message: text.optional() },
   ({ t, record, actor }, a) => {
     check(t.status === 'running', 'Задача не в работе')
@@ -474,39 +513,71 @@ define(
 define(
   'submit_result',
   'work',
-  'Сдать результат на проверку человеком',
+  'Submit the result. This completes the task unless project review is enabled.',
   { ...target, result: text.min(1) },
-  ({ t, record }, a) => {
+  ({ p, t, record }, a) => {
     check(t.status === 'running', 'Задача не в работе')
     t.progress = 100
-    t.status = 'review'
+    t.status = p.requireReview ? 'review' : 'done'
     t.version++
     t.result = a.result
-    record('На проверке · ' + t.title)
+    record((p.requireReview ? 'На проверке · ' : 'Шаг завершён · ') + t.title)
+  },
+)
+define(
+  'start_project',
+  'web',
+  'Queue the confirmed tasks on the local board',
+  {
+    ...inProject,
+    tasks: z.array(z.strictObject({ id: key, version: z.int().positive() })).min(1),
+  },
+  ({ g, p, userId, binding }, { tasks }) => {
+    // Only queue the exact cards shown at confirmation. A stale or duplicate entry rolls back the batch.
+    const byId = new Map(p.tasks.map((t) => [t.id, t]))
+    for (const { id, version } of tasks) {
+      const t = byId.get(id)
+      check(
+        t?.version === version && t.status === 'todo' && !busy(t),
+        'Карточка изменилась. Откройте её снова, чтобы увидеть актуальную версию.',
+        409,
+      )
+      queue(g, p, t, userId, binding)
+    }
+    return { count: tasks.length }
   },
 )
 define(
   'start_task',
   'web',
-  'Запустить агент в локальном клиенте',
+  'Run an agent in the local client',
   { ...target, version: z.number().int().positive() },
-  ({ g, p, t, userId }) => {
-    queue(g, p, t, userId)
+  ({ g, p, t, userId, binding }) => {
+    queue(g, p, t, userId, binding)
   },
 )
-define('cancel_run', 'web', 'Остановить выполнение', { ...target, runId: key }, ({ g, p, t, userId }, a) => {
+define('cancel_run', 'web', 'Stop execution', { ...target, runId: key }, ({ g, p, t, userId }, a) => {
   check(busy(t) && t.execution.id === a.runId, 'Этот запуск уже завершён.', 409)
   check(t.execution.owner === userId, 'Запуском управляет владелец агента.', 403)
   stop(g, p, t, 'stopped', 'Остановлено пользователем')
 })
 export function mutate(name, input, auth) {
   const launch = auth.autoRun
-  if (launch || name === 'start_task' || name === 'cancel_run' || name === 'open_experiments')
-    check(auth.device && !auth.mcp, 'Доступно только на Mac с запущенным «Потоком».', 403)
-  if (launch) check(['create_task', 'update_task', 'split_task'].includes(name), 'Недопустимый тип запуска.')
+  if (launch || ['start_project', 'start_task', 'cancel_run', 'open_experiments'].includes(name))
+    check(auth.device && !auth.mcp, 'Доступно только на Mac с запущенным Flockwork.', 403)
+  if (launch) check(name === 'create_task', 'Недопустимый тип запуска.')
   check(Object.hasOwn(actions, name), 'Неизвестное действие', 404)
   const { schema, run, access } = actions[name]
-  const { teamId, ...args } = input
+  const { teamId, workfolder, folderId, ...args } = input
+  if (workfolder !== undefined || folderId !== undefined)
+    check(auth.device && !auth.mcp, 'Только с локальной доски.', 403)
+  if (workfolder !== undefined)
+    check(
+      ['create_team', 'create_project', 'update_project', 'apply_plan', 'import_project'].includes(name) &&
+        (name !== 'apply_plan' || !input.projectId),
+      'Недопустимый тип запуска.',
+    )
+  const starting = launch || name === 'start_task' || name === 'start_project'
   const parsed = schema.safeParse(args)
   check(parsed.success, 'Проверьте поля формы, длину текста и идентификаторы')
   check(
@@ -538,19 +609,24 @@ export function mutate(name, input, auth) {
     if (busy(t))
       check(['cancel_run', 'comment_task'].includes(name), 'Сначала остановите текущий запуск.', 409)
     if (launch && t) check(a.version, 'Нужна актуальная версия задачи.', 409)
-    const value = run({ s, g, p, t, actor, agent, userId, admin, record }, a)
-    if (name === 'import_project') {
-      check(a.tasks.length || auth.archiveKey, 'Выберите файлы или задачи для импорта.')
+    const binding = starting ? confirmedFolder(s, userId, p?.id, folderId) : undefined
+    const value = run(
+      { s, g, p, t, actor, agent, userId, admin, record, language: auth.language, binding },
+      a,
+    )
+    if (workfolder !== undefined) {
+      const target =
+        name === 'create_team'
+          ? s.teams.find((i) => i.id === value.id).projects[0]
+          : p || g.projects.find((i) => i.id === value.id)
+      setFolder(s, userId, target, workfolder)
+    }
+    if (name === 'import_project' || (name === 'apply_plan' && !p)) {
+      check(a.plan?.length || a.tasks?.length || auth.archiveKey, 'Выберите файлы или задачи для импорта.')
       if (auth.device && !auth.mcp && auth.archiveKey)
         (s.archives ??= []).push({ key: auth.archiveKey, teamId: g.id, projectId: value.id, userId })
     }
-    if (launch) {
-      if (name === 'split_task') {
-        for (const part of value)
-          if (g.agents.some((agent) => agent.id === part.assignee && agent.owner === userId))
-            queue(g, p, part, userId)
-      } else queue(g, p, value, userId)
-    }
+    if (launch) queue(g, p, value, userId, binding)
     if (p) validateGraph(p, g)
     return value
   })

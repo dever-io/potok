@@ -14,7 +14,7 @@ function discard(key) {
   try {
     unlinkSync(filePath(key))
   } catch (e) {
-    if (e.code !== 'ENOENT') console.warn('Не удалось удалить локальную копию проекта.')
+    if (e.code !== 'ENOENT') console.warn('Couldn’t delete the local project copy.')
   }
 }
 let known = db.archives || []
@@ -68,7 +68,12 @@ export async function importFiles(req) {
     check(false, 'Не удалось сохранить копию на Mac. Проверьте свободное место.', 500)
   }
   try {
-    return mutate('import_project', input, { userId: req.userId, device: true, archiveKey: key })
+    check(!input.projectId, 'Копия файлов доступна только для нового проекта.')
+    return mutate(input.plan ? 'apply_plan' : 'import_project', input, {
+      userId: req.userId,
+      device: true,
+      archiveKey: key,
+    })
   } catch (e) {
     discard(key)
     throw e

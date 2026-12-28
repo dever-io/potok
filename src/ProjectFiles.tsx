@@ -1,16 +1,11 @@
+import { useI18n } from './i18n'
 import { useEffect, useState } from 'react'
 import { Download, FileCode2, Folder, LockKeyhole } from 'lucide-react'
 import { Modal, useApp } from './model'
 import { unpack } from './archive'
 
-export function fileSize(n: number) {
-  return n < 1024
-    ? n + ' Б'
-    : n < 1024 * 1024
-      ? Math.ceil(n / 1024) + ' КБ'
-      : (n / 1024 / 1024).toFixed(1) + ' МБ'
-}
 export function ProjectFiles() {
+  const { tr, fileSize } = useI18n()
   const { project } = useApp()
   const url = '/api/project-files/' + project.id
   const [files, setFiles] = useState<Record<string, Uint8Array>>({})
@@ -26,7 +21,7 @@ export function ProjectFiles() {
       if (!controller.signal.aborted) setFiles(data)
     }
     load().catch(() => {
-      if (!controller.signal.aborted) fail('Не удалось прочитать копию проекта.')
+      if (!controller.signal.aborted) fail(tr('Couldn’t read the project copy.'))
     })
     return () => controller.abort()
   }, [url])
@@ -42,42 +37,42 @@ export function ProjectFiles() {
   if (bytes) {
     try {
       if (bytes.length > 256 * 1024 || bytes.includes(0)) throw Error()
-      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) || 'Пустой файл'
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) || tr('Empty file')
     } catch {
-      text = 'Для просмотра этого файла скачайте ZIP.'
+      text = tr('Download the ZIP to view this file.')
     }
   }
   return (
-    <Modal title="Файлы проекта">
+    <Modal title={tr('Project files')}>
       <div className="stack file-browser">
         <div className="row">
           <strong className="spacer truncate">{project.name}</strong>
           <a href={url} className="secondary" download="project.zip">
-            <Download /> Скачать ZIP
+            <Download /> {tr('Download ZIP')}
           </a>
         </div>
         <small className="inline">
-          <LockKeyhole size={15} /> Личная копия на этом Mac · Без синхронизации
+          <LockKeyhole size={15} /> {tr('Private copy on this Mac · Sync off')}
         </small>
         {error ? (
           <p className="warning">{error}</p>
         ) : !paths.length ? (
-          <p>Читаем файлы…</p>
+          <p>{tr('Reading files…')}</p>
         ) : (
           <>
             <input
               type="search"
-              placeholder="Поиск по имени файла"
-              aria-label="Поиск по имени файла"
+              placeholder={tr('Search by file name')}
+              aria-label={tr('Search by file name')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
             <div className="import-list">
-              {!dirs.size && <p>Файлы не найдены</p>}
+              {!dirs.size && <p>{tr('No files found')}</p>}
               {[...dirs].map(([dir, rows]) => (
                 <details open={!dir || !!query || dirs.size < 5} key={dir}>
                   <summary>
-                    <Folder size={16} /> {dir || 'Корневая папка'} · {rows.length}
+                    <Folder size={16} /> {dir || tr('Root folder')} · {rows.length}
                   </summary>
                   {rows.map((path) => (
                     <button

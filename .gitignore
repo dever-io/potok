@@ -13,6 +13,7 @@ workspace.json*
 *.app/
 *.dmg
 Potok-Mac-*.zip*
+Flockwork-Mac-*.zip*
 .DS_Store
 test-results/
 playwright-report/

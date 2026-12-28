@@ -1,27 +1,51 @@
+import { useFolderPicker } from './WorkFolder'
+import { ProjectLaunch } from './Launch'
+import { activity } from './localize'
+import { LanguageSwitch, useI18n } from './i18n'
 import Pipeline from './Pipeline'
 import { useState } from 'react'
-import { Check, ChevronRight, Folder, Link2, Plus, Trash2, UserRoundPlus } from 'lucide-react'
-import { Avatar, colors, CopyBox, Empty, Modal, time, useApp, type Project } from './model'
-import { TaskEditor, Split, TaskSearch } from './Tasks'
+import {
+  Users,
+  Activity,
+  Check,
+  ChevronRight,
+  Globe2,
+  Folder,
+  Link2,
+  Plus,
+  Trash2,
+  UserRoundPlus,
+} from 'lucide-react'
+import { mcp, Avatar, colors, CopyBox, Empty, Modal, useApp, type Project } from './model'
+import { ProjectRevision } from './PlanReview'
+import { TaskDetail, TaskSearch } from './Tasks'
 import { AgentSettings, McpPanel } from './Agents'
 import { Experiments, ProjectImport } from './ProjectImport'
+import { Results } from './Results'
+import { ChatPreview } from './ChatPreview'
+import { OnlineSkills } from './OnlineSkills'
+import { ChatPlan } from './ChatPlan'
+import { Planner } from './Planner'
 import { ProjectFiles } from './ProjectFiles'
 
 function Invite() {
+  const { tr } = useI18n()
   const { data, project, run, team } = useApp()
   const [link, setLink] = useState('')
   const [busy, setBusy] = useState(false)
   return (
-    <Modal title="Пригласить участника">
+    <Modal title={tr('Invite member')}>
       <div className="stack">
         <p>
-          Ссылка откроет проект «{project.name}». Новый участник получит доступ ко всем проектам команды «
-          {team.name}» и сможет подключить своих агентов.
+          {tr(
+            'This link opens “{project}”. The new member will have access to all projects in “{team}” and can connect their own agents.',
+            { project: project.name, team: team.name },
+          )}
         </p>
         {link ? (
           <>
-            <CopyBox value={link} label="Скопировать ссылку" />
-            <p>Ссылка действует 24 часа и рассчитана на одного человека.</p>
+            <CopyBox value={link} label={tr('Copy link')} />
+            <p>{tr('This single-use link expires in 24 hours.')}</p>
           </>
         ) : (
           <button
@@ -41,23 +65,26 @@ function Invite() {
             }}
           >
             <Link2 />
-            Создать ссылку
+            {tr('Create link')}
           </button>
         )}
         {data.local && (
           <div className="info stack compact">
             <strong>
-              {data.shareOrigin ? 'Открыто в локальной сети' : 'Доступ только на этом компьютере'}
+              {data.shareOrigin ? tr('Available on the local network') : tr('This computer only')}
             </strong>
             {data.lanAddress ? (
               <>
                 <p>
                   {data.shareOrigin
-                    ? 'По этому адресу доступны сайт и MCP до отключения или перезапуска. '
-                    : 'Ссылка для этого компьютера работает в другом профиле браузера. Для коллег откройте сайт и MCP по адресу ' +
+                    ? tr('The board and MCP are available here until you disable sharing or restart.') + ' '
+                    : tr(
+                        'The local link works in another browser profile. To invite teammates, share the board and MCP at',
+                      ) +
+                      ' ' +
                       data.lanAddress +
                       '. '}
-                  Используйте только доверенную сеть. Данные передаются по HTTP без шифрования.
+                  {tr('Use a trusted network. Data travels over unencrypted HTTP.')}
                 </p>
                 <button
                   className="secondary"
@@ -72,13 +99,14 @@ function Invite() {
                     }
                   }}
                 >
-                  {data.shareOrigin ? 'Отключить сетевой доступ' : 'Открыть доступ по локальной сети'}
+                  {data.shareOrigin ? tr('Disable network access') : tr('Allow local network access')}
                 </button>
               </>
             ) : (
               <p>
-                Откройте ссылку в другом профиле браузера. Для сетевого доступа подключитесь к локальной сети
-                и запустите собранный сайт через npm start.
+                {tr(
+                  'Open the link in another browser profile. To share over the network, connect to a local network and run the built app with npm start.',
+                )}
               </p>
             )}
           </div>
@@ -88,38 +116,73 @@ function Invite() {
   )
 }
 function ProjectSettings({ editing }: { editing: boolean }) {
+  const { tr } = useI18n()
   const { data, open, close, project, team, run, choose, me } = useApp()
   const [name, setName] = useState(editing ? project.name : '')
+  const folder = useFolderPicker(undefined, editing)
+  const [review, setReview] = useState(!!project.requireReview)
+  const colorNames = {
+    blue: tr('Blue'),
+    purple: tr('Purple'),
+    orange: tr('Orange'),
+    green: tr('Green'),
+    pink: tr('Pink'),
+  }
   const [color, pick] = useState<Project['color']>(editing ? project.color : 'blue')
   return (
-    <Modal title={editing ? 'Настройки проекта' : 'Новый проект'} small>
+    <Modal title={editing ? tr('Project settings') : tr('New project')} small>
       <form
         className="stack"
         onSubmit={async (e) => {
           e.preventDefault()
+          if (folder.busy) return
           if (editing) {
-            await run('update_project', { name, color, projectId: project.id })
+            await run('update_project', {
+              name: name === project.name ? (project.originalName ?? name) : name,
+              color,
+              requireReview: review,
+              workfolder: folder.workfolder,
+              projectId: project.id,
+            })
             close()
-          } else choose(team.id, (await run('create_project', { name, color })).id)
+          } else
+            choose(team.id, (await run('create_project', { name, color, workfolder: folder.workfolder })).id)
         }}
       >
         <label>
-          Название
+          {tr('Name')}
           <input
             value={name}
             autoFocus
             required
             maxLength={90}
-            placeholder="Название проекта"
+            placeholder={tr('Project name')}
             onChange={(e) => setName(e.target.value)}
           />
         </label>
+        {folder.field}
+        {!editing && data.canLaunch && (
+          <button
+            className="secondary"
+            type="button"
+            disabled={folder.busy}
+            onClick={() => open('plan', { action: 'new', label: name, selection: folder.selection })}
+          >
+            {tr('Plan with AI')}
+          </button>
+        )}
+        {editing && (
+          <label className="run-option">
+            <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} />
+            <span>{tr('Review agent responses on the board')}</span>
+          </label>
+        )}
         <div className="swatches row">
           {Object.entries(colors).map(([k, v]) => (
             <button
               type="button"
               key={k}
-              aria-label={k}
+              aria-label={colorNames[k as Project['color']]}
               className={color === k ? 'chosen' : ''}
               style={{ color: v }}
               onClick={() => pick(k as Project['color'])}
@@ -130,15 +193,20 @@ function ProjectSettings({ editing }: { editing: boolean }) {
         </div>
         <div className="row">
           {!editing && data.canLaunch && (
-            <button className="secondary" type="button" onClick={() => open('import')}>
-              Импорт
+            <button
+              className="secondary"
+              type="button"
+              disabled={folder.busy}
+              onClick={() => open('import', { selection: folder.selection })}
+            >
+              {tr('Import')}
             </button>
           )}
           {editing && team.owner === me.id && team.projects.length > 1 && (
             <button
               type="button"
               className="icon red"
-              title="Удалить проект"
+              title={tr('Delete project')}
               onClick={() =>
                 open('delete', {
                   label: project.name,
@@ -151,8 +219,8 @@ function ProjectSettings({ editing }: { editing: boolean }) {
             </button>
           )}
           <div className="spacer" />
-          <button className="primary" disabled={!name.trim()}>
-            {editing ? 'Сохранить' : 'Создать проект'}
+          <button className="primary" disabled={!name.trim() || folder.busy}>
+            {editing ? tr('Save') : tr('Create project')}
           </button>
         </div>
       </form>
@@ -160,75 +228,101 @@ function ProjectSettings({ editing }: { editing: boolean }) {
   )
 }
 function Settings({ create }: { create: boolean }) {
-  const { team, run, choose, close, me, toast } = useApp()
+  const { tr } = useI18n()
+  const { data, team, run, choose, close, me, toast, open } = useApp()
+  const folder = useFolderPicker()
   const [name, setName] = useState(create ? '' : team.name)
-  const [first, rename] = useState(create ? '' : me.name)
+  const [edited, rename] = useState<string>()
+  const first = edited ?? (create ? '' : me.name)
   return (
-    <Modal title={create ? 'Новая команда' : 'Настройки'} small>
+    <Modal title={create ? tr('New team') : tr('Settings')} small>
       <form
         className="stack"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (create) choose((await run('create_team', { name, first })).id)
+          if (folder.busy) return
+          if (create) choose((await run('create_team', { name, first, workfolder: folder.workfolder })).id)
           else {
             if (first !== me.name) await run('rename_profile', { name: first })
             if (name !== team.name) await run('rename_team', { name })
-            toast('Изменения сохранены')
+            toast(tr('Changes saved'))
             close()
           }
         }}
       >
+        {!create && <LanguageSwitch />}
         <label>
-          Название команды
+          {tr('Team name')}
           <input
             maxLength={90}
             value={name}
             required
             disabled={!create && me.id !== team.owner}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Моя команда"
+            placeholder={tr('My team')}
           />
         </label>
         <label>
-          {create ? 'Первый проект' : 'Ваше имя'}
+          {create ? tr('First project') : tr('Your name')}
           <input
             maxLength={90}
             value={first}
             required
             onChange={(e) => rename(e.target.value)}
-            placeholder="Название проекта"
+            placeholder={create ? tr('Project name') : tr('Your name')}
           />
         </label>
+        {create && folder.field}
         {!create && (
           <div className="info stack compact">
-            <strong>Локальный профиль</strong>
-            <p>Вход сохраняется в этом браузере. Данные проекта хранятся на компьютере с сервером.</p>
+            <strong>{tr('Local profile')}</strong>
+            <p>
+              {tr(
+                'You stay signed in on this browser. Project data is stored on the computer running the server.',
+              )}
+            </p>
             {team.demo && (
-              <p>Orbit Studio — пример. Для работы с чистого листа создайте команду в меню над поиском.</p>
+              <p>{tr('Orbit Studio is a demo. To start fresh, create a team in the menu above Search.')}</p>
             )}
           </div>
         )}
-        <button className="primary" disabled={!first.trim() || !name.trim()}>
-          {create ? 'Создать команду' : 'Сохранить'}
+        {!create && data.canLaunch && (
+          <button type="button" className="item" onClick={() => open('online-skills')}>
+            <Globe2 size={18} color="var(--blue)" />
+            <span className="spacer">{tr('Online skills')}</span>
+            <small>{data.onlineSkills ? tr('On') : tr('Off')}</small>
+            <ChevronRight size={16} />
+          </button>
+        )}
+        {!create && (
+          <button type="button" className="item" onClick={() => open('mcp')}>
+            <img src={mcp} width="18" alt="" />
+            <span className="spacer">{tr('MCP server')}</span>
+            <ChevronRight size={16} />
+          </button>
+        )}
+        <button className="primary" disabled={folder.busy || !first.trim() || !name.trim()}>
+          {create ? tr('Create team') : tr('Save')}
         </button>
       </form>
     </Modal>
   )
 }
 function NoteDialog() {
+  const { tr } = useI18n()
   const { dialog, project, close, run, open } = useApp()
   const item = project.notes.find((i) => i.id === dialog!.id)
   const [text, update] = useState(item?.text || '')
   const pos = item || dialog!.position
-  if (!pos) return <Modal title="Заметка">Заметка удалена</Modal>
+  if (!pos) return <Modal title={tr('Note')}>{tr('Note deleted')}</Modal>
   return (
-    <Modal title="Заметка" small>
+    <Modal title={tr('Note')} small>
       <div className="stack">
         <textarea
           className="yellow"
           rows={7}
           autoFocus
-          placeholder="Напишите заметку для команды…"
+          placeholder={tr('Write a note for the team…')}
           value={text}
           maxLength={800}
           onChange={(e) => update(e.target.value)}
@@ -237,11 +331,11 @@ function NoteDialog() {
           {item && (
             <button
               className="icon red"
-              title="Удалить заметку"
+              title={tr('Delete note')}
               onClick={() =>
                 open('delete', {
                   action: 'delete_note',
-                  label: 'эту заметку',
+                  label: tr('this note'),
                   args: { noteId: item.id, projectId: project.id },
                 })
               }
@@ -258,7 +352,7 @@ function NoteDialog() {
               close()
             }}
           >
-            Сохранить
+            {tr('Save')}
           </button>
         </div>
       </div>
@@ -266,29 +360,48 @@ function NoteDialog() {
   )
 }
 export default function Dialogs() {
+  const { tr, time, lang } = useI18n()
   const { data, project, team, open, run, close, dialog, choose, me, who, toast } = useApp()
   const { type, id, source, action, label, args } = dialog!
-  const task = project.tasks.find((t) => t.id === id)
   const agent = team.agents.find((a) => a.id === id)
   switch (type) {
+    case 'start-project':
+      return <ProjectLaunch key={project.id} />
     case 'files':
       return <ProjectFiles key={project.id} />
     case 'experiments':
       return <Experiments />
     case 'import':
-      return <ProjectImport />
+      return <ProjectImport selection={dialog?.selection} />
+    case 'results':
+      return <Results key={project.id} />
+    case 'chat-preview':
+      return <ChatPreview />
+    case 'online-skills':
+      return <OnlineSkills />
+    case 'chat-plan':
+      return <ChatPlan key={project.id + action} initial={source} sample={action === 'example'} />
+    case 'plan':
+      return (
+        <Planner
+          key={project.id + action}
+          example={action === 'example'}
+          newProject={action === 'new'}
+          initialName={label}
+          selection={dialog?.selection}
+        />
+      )
     case 'pipeline':
       return <Pipeline key={project.id} />
-    case 'new':
+    case 'revise':
+      return <ProjectRevision key={project.id} />
     case 'task':
-      return <TaskEditor />
+      return <TaskDetail key={id} />
     case 'mine':
     case 'search':
       return <TaskSearch mine={type === 'mine'} />
-    case 'split':
-      return task ? <Split item={task} /> : <Modal title="Этапы">Задача удалена</Modal>
     case 'agent':
-      return <AgentSettings agent={agent} />
+      return <AgentSettings key={id || 'new'} agent={agent} />
     case 'mcp':
     case 'connect':
       return <McpPanel agent={agent} management={type === 'mcp'} />
@@ -304,11 +417,11 @@ export default function Dialogs() {
       return <Invite />
     case 'team':
       return (
-        <Modal title="Команда">
+        <Modal title={tr('Team')}>
           <div className="stack">
             <button className="primary" onClick={() => open('invite')}>
               <UserRoundPlus />
-              Пригласить участника
+              {tr('Invite member')}
             </button>
             {team.members.map((m) => (
               <div key={m.id} className="row">
@@ -316,17 +429,17 @@ export default function Dialogs() {
                 <div className="spacer truncate">
                   <b>
                     {m.name}
-                    {me.id === m.id ? ' (вы)' : ''}
+                    {me.id === m.id ? ' ' + tr('(you)') : ''}
                   </b>
                   <p>
-                    {team.owner === m.id ? 'Владелец' : m.demo ? 'Демо-участник' : 'Участник'} · Агентов{' '}
-                    {team.agents.filter((a) => a.owner === m.id).length}
+                    {team.owner === m.id ? tr('Owner') : m.demo ? tr('Demo member') : tr('Member')}{' '}
+                    {tr('· Agents')} {team.agents.filter((a) => a.owner === m.id).length}
                   </p>
                 </div>
                 {me.id === team.owner && me.id !== m.id && (
                   <button
                     className="icon red"
-                    title="Исключить из команды"
+                    title={tr('Remove from team')}
                     onClick={() =>
                       open('delete', { action: 'remove_member', label: m.name, args: { userId: m.id } })
                     }
@@ -341,7 +454,7 @@ export default function Dialogs() {
       )
     case 'workspace':
       return (
-        <Modal title="Ваши команды" small>
+        <Modal title={tr('Your teams')} small>
           <div className="stack compact">
             {data.teams.map((t) => (
               <button className="item" key={t.id} onClick={() => choose(t.id)}>
@@ -349,17 +462,25 @@ export default function Dialogs() {
                 {t.id === team.id && <Check color="#396aff" size={18} />}
               </button>
             ))}
+            <div className="workspace-links">
+              <button className="item" onClick={() => open('team')}>
+                <Users size={17} /> {tr('Team members')}
+              </button>
+              <button className="item" onClick={() => open('activity')}>
+                <Activity size={17} /> {tr('Activity')}
+              </button>
+            </div>
             <button className="secondary" onClick={() => open('addTeam')}>
               <Plus />
-              Создать команду
+              {tr('Create team')}
             </button>
           </div>
         </Modal>
       )
     case 'activity':
       return (
-        <Modal title="Активность команды" drawer>
-          {team.history.length === 0 && <Empty>Здесь появятся изменения в проектах</Empty>}
+        <Modal title={tr('Team activity')} drawer>
+          {team.history.length === 0 && <Empty>{tr('Project changes will appear here')}</Empty>}
           {team.history.map((entry) => {
             const p = team.projects.find((p) => p.id === entry.projectId)
             const t = p?.tasks.find((i) => i.id === entry.taskId)
@@ -377,9 +498,9 @@ export default function Dialogs() {
               >
                 <Avatar item={who(entry.actor)} />
                 <span className="spacer">
-                  <strong>{who(entry.actor)?.name || 'Участник'}</strong>
+                  <strong>{who(entry.actor)?.name || tr('Member')}</strong>
                   <small>{time(entry.at)}</small>
-                  <p>{entry.text}</p>
+                  <p>{activity(lang, entry.text, t)}</p>
                   {p && <small>{p.name}</small>}
                 </span>
                 {t && <ChevronRight size={16} />}
@@ -388,50 +509,38 @@ export default function Dialogs() {
           })}
         </Modal>
       )
-    case 'delete':
-    case 'unlink': {
+    case 'delete': {
       const text =
-        type === 'unlink'
-          ? 'Удалить связь'
-          : action === 'remove_member'
-            ? 'Исключить участника'
-            : action === 'revoke_token'
-              ? 'Отозвать ключ'
-              : 'Удалить'
+        action === 'remove_member'
+          ? tr('Remove member')
+          : action === 'revoke_token'
+            ? tr('Revoke key')
+            : tr('Delete')
       return (
         <Modal small title={text + '?'}>
           <div className="stack">
-            <p>
-              {type === 'unlink'
-                ? project.tasks.find((t) => t.id === source)?.title + ' → ' + task?.title
-                : '«' + label + '»'}
-            </p>
+            <p>{tr('“') + label + tr('”')}</p>
             {action === 'remove_member' && (
-              <p>Участник и его агенты потеряют доступ. Неиспользованные приглашения будут отозваны.</p>
+              <p>{tr('The member and their agents will lose access. Unused invitations will be revoked.')}</p>
             )}
             {action === 'delete_project' && (
               <p>
-                Все задачи, заметки и история запусков проекта будут удалены. Это действие нельзя отменить.
+                {tr(
+                  'All tasks, notes, run history, copied files and archives for this project will be deleted. This cannot be undone.',
+                )}
               </p>
             )}
             <div className="row">
               <div className="spacer" />
               <button className="secondary" onClick={close}>
-                Отмена
+                {tr('Cancel')}
               </button>
               <button
                 className="danger"
                 onClick={async () => {
-                  if (type === 'unlink' && task)
-                    await run('update_task', {
-                      projectId: project.id,
-                      taskId: id,
-                      version: task.version,
-                      depends: task.depends.filter((i) => i !== source),
-                    })
-                  else if (action) await run(action, args)
+                  if (action) await run(action, args)
                   close()
-                  toast('Готово')
+                  toast(tr('Done'))
                 }}
               >
                 {text}

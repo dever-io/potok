@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { lookup } from 'node:dns/promises'
@@ -10,7 +11,9 @@ const helper = fileURLToPath(
   new URL(
     import.meta.url.endsWith('/Contents/Resources/server/index.mjs')
       ? '../../MacOS/Vault'
-      : '../Поток.app/Contents/MacOS/Vault',
+      : existsSync(new URL('../Flockwork.app/Contents/MacOS/Vault', import.meta.url))
+        ? '../Flockwork.app/Contents/MacOS/Vault'
+        : '../Поток.app/Contents/MacOS/Vault',
     import.meta.url,
   ),
 )
@@ -26,7 +29,7 @@ export async function vault(command, key, payload) {
     const process = execFile(helper, [command, key], { timeout: 30000, maxBuffer: 16384 }, (error, out) => {
       if (error)
         reject(
-          Object.assign(new Error('Нет доступа к Связке ключей macOS. Проверьте приложение «Поток».'), {
+          Object.assign(new Error('Нет доступа к Связке ключей macOS. Проверьте приложение Flockwork.'), {
             status: 409,
           }),
         )

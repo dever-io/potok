@@ -11,21 +11,24 @@ fi
 codesign --verify --strict "$cache/bin/node"
 stage=$(mktemp -d "$cache/stage.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-app="$stage/Поток.app"
+app="$stage/Flockwork.app"
 resources="$app/Contents/Resources"
 mkdir -p "$resources/server" "$app/Contents/MacOS"
-cp Поток.app/Contents/Info.plist "$app/Contents/"
-cp Поток.app/Contents/Resources/Potok.icns "$resources/"
-cp Поток.app/Contents/MacOS/Potok Поток.app/Contents/MacOS/Vault "$cache/bin/node" "$app/Contents/MacOS/"
+cp Flockwork.app/Contents/Info.plist "$app/Contents/"
+cp Flockwork.app/Contents/Resources/Flockwork.icns "$resources/"
+cp Flockwork.app/Contents/MacOS/Flockwork Flockwork.app/Contents/MacOS/Vault "$cache/bin/node" "$app/Contents/MacOS/"
 cp "$cache/LICENSE" "$resources/LICENSE-node.txt"
 cp -R dist "$resources/"
+cp -R server/skills "$resources/server/"
 node_modules/.bin/esbuild server/index.mjs --platform=node --target=node24 --bundle --format=esm --external:vite \
   --banner:js='import {createRequire as createBundleRequire} from "node:module";const require=createBundleRequire(import.meta.url);' \
   --legal-comments=inline --outfile="$resources/server/index.mjs"
 node macos/notices.mjs > "$resources/Notices.txt"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-"$app/Contents/MacOS/Potok" --check
-ditto -c -k --norsrc --keepParent "$app" "$stage/Potok-Mac-arm64.zip"
-mv "$stage/Potok-Mac-arm64.zip" .
-shasum -a 256 Potok-Mac-arm64.zip > Potok-Mac-arm64.zip.sha256
+"$app/Contents/MacOS/Flockwork" --check
+ditto -c -k --norsrc --keepParent "$app" "$stage/Flockwork-Mac-arm64.zip"
+output="${POTOK_OUTPUT:-.}"
+mkdir -p "$output"
+mv "$stage/Flockwork-Mac-arm64.zip" "$output/"
+(cd "$output" && shasum -a 256 Flockwork-Mac-arm64.zip > Flockwork-Mac-arm64.zip.sha256)

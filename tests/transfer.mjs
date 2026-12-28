@@ -48,6 +48,7 @@ async function instance(name, width) {
   p.on('response', (r) => {
     if (r.status() >= 400) errors.push(r.url() + ' ' + r.status())
   })
+  await p.addInitScript(() => localStorage.setItem('flockwork.language', 'ru'))
   await p.goto('http://127.0.0.1:' + port + '/')
   const click = (name) => p.getByRole('button', { name, exact: true }).first().click()
   const shot = async (name) => {
@@ -81,13 +82,14 @@ try {
   await a.p.getByText('receiver.test', { exact: true }).waitFor()
   await a.click('Передача')
   await a.shot('sharing')
+  await a.p.getByText('Обмен файлами .potok', { exact: true }).click()
   await a.click('Подготовить копию')
   await a.shot('checking')
   const file = await a.download('Скачать копию', 'request')
   const contents = await readFile(file, 'utf8')
   assert.doesNotMatch(
     contents,
-    /do-not-send|private-hook|receiver|Добавим акцент|Орлов|Смирнова|comments|result|schedule|owner/,
+    /do-not-send|private-hook|receiver|Let’s highlight|Orlov|Smirnova|Добавим акцент|Орлов|Смирнова|comments|result|schedule|owner/,
   )
   const b = await instance('friend', 390)
   await b.click('Пайплайн')
@@ -152,7 +154,7 @@ try {
     assert.equal(b.p.url(), guestPage)
     assert.doesNotMatch(
       await b.p.locator('body').innerText(),
-      /Запуск сайта|Бриф проекта|private-hook|receiver|do-not-send/,
+      /Website launch|Project brief|Запуск сайта|Бриф проекта|private-hook|receiver|do-not-send/,
     )
     await b.shot('invite-handoff')
     await b.click('Приложение уже открыто')
@@ -189,7 +191,7 @@ try {
     for (const buf of frames)
       assert.doesNotMatch(
         buf.toString(),
-        /Тестовый ответ|Запуск сайта|Бриф проекта|Ответ без файла|private-hook|receiver|do-not-send/,
+        /Тестовый ответ|Website launch|Project brief|Запуск сайта|Бриф проекта|Ответ без файла|private-hook|receiver|do-not-send/,
       )
   }
   await a.shot('online-result')
@@ -213,7 +215,7 @@ try {
   await b.p.locator('.live-box').getByText('Ответы доставлены', { exact: true }).waitFor({ timeout: 26000 })
   const names = (await readFile(join(b.dir, 'starts'), 'utf8')).slice(before.length).trim().split('\n')
   assert.equal(names.length, 5)
-  assert.equal(names.at(-1), 'Вёрстка сайта')
+  assert.equal(names.at(-1), 'Build the website')
   const stored = JSON.parse(await readFile(join(a.dir, 'workspace.json'), 'utf8'))
   assert.deepEqual(stored.teams[0].projects[0], original)
   assert.deepEqual([...new Set(stored.pipelines[0].runs[0].agents.map((a) => a.provider))].sort(), [
@@ -221,7 +223,7 @@ try {
     'Claude',
     'Grok',
   ])
-  assert.match(stored.pipelines[0].runs[0].tasks[4].result, /Дизайн макетов/)
+  assert.match(stored.pipelines[0].runs[0].tasks[4].result, /Design mockups/)
   assert.ok(!stored.pipelines[0].runs[0].delivery)
   await assert.rejects(readFile(join(a.dir, 'starts')))
   console.log(

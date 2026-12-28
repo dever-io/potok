@@ -5,6 +5,7 @@ import {
   createDecipheriv,
   createHash,
   createPublicKey,
+  createPrivateKey,
   diffieHellman,
   generateKeyPairSync,
   hkdfSync,
@@ -18,21 +19,25 @@ const address =
   process.env.NODE_ENV === 'test' &&
   process.env.POTOK_TEST_CLIENTS &&
   /^\d+$/.test(process.env.POTOK_TEST_MQTT_PORT)
-    ? 'mqtt://127.0.0.1:' + process.env.POTOK_TEST_MQTT_PORT
-    : 'wss://broker.emqx.io:8084/mqtt'
+    ? { protocol: 'mqtt', host: '127.0.0.1', port: Number(process.env.POTOK_TEST_MQTT_PORT) }
+    : { protocol: 'wss', host: 'broker.emqx.io', port: 8084, path: '/mqtt' }
 const keyText = /^[\w-]{43}\.[\w-]{43}$/
 const raw = (x) => Buffer.from(x, 'base64url')
-export function channel(invitation, onMessage) {
-  const owner = !invitation
-  const { privateKey, publicKey } = generateKeyPairSync('x25519')
+export function channel(invitation, onMessage, identity) {
+  const owner = identity ? identity.owner : !invitation
+  const privateKey = identity
+    ? createPrivateKey({ format: 'jwk', key: identity.key })
+    : generateKeyPairSync('x25519').privateKey
+  const publicKey = createPublicKey(privateKey)
   const mine = publicKey.export({ format: 'jwk' }).x
-  const code = owner ? randomBytes(32).toString('base64url') + '.' + mine : invitation
-  check(typeof code === 'string' && keyText.test(code), 'Ссылка Потока повреждена.')
+  const code = identity?.code ?? (owner ? randomBytes(32).toString('base64url') + '.' + mine : invitation)
+  check(typeof code === 'string' && keyText.test(code), 'Ссылка Flockwork повреждена.')
   const [salt, host] = code.split('.')
   check(
     raw(salt).toString('base64url') === salt && raw(host).toString('base64url') === host,
-    'Ссылка Потока повреждена.',
+    'Ссылка Flockwork повреждена.',
   )
+  check(!owner || host === mine, 'Ошибка ключа приглашения.')
   const topic = 'potok/v1/' + createHash('sha256').update(code).digest('hex') + '/'
   const inbox = owner ? 'owner' : 'guest'
   const outbox = owner ? 'guest' : 'owner'
@@ -133,7 +138,8 @@ export function channel(invitation, onMessage) {
           }),
         )
       }, 14500)
-      client = connect(address, {
+      client = connect({
+        ...address,
         keepalive: 20,
         connectTimeout: 8500,
         reconnectPeriod: 2500,
@@ -159,5 +165,12 @@ export function channel(invitation, onMessage) {
       client.on('message', receive)
     })
   }
-  return { open, send, close, code, isOnline: () => subscribed && !closed }
+  return {
+    open,
+    send,
+    close,
+    code,
+    identity: () => ({ owner, code, key: privateKey.export({ format: 'jwk' }) }),
+    isOnline: () => subscribed && !closed,
+  }
 }
