@@ -76,7 +76,7 @@ export function TaskDetail() {
         <div className="row">
           <Avatar item={person} />
           <span className="spacer truncate">{person?.name || tr('Unassigned')}</span>
-          <Badge status={t.status} />
+          <Badge status={t.status} blocked={blocked} />
         </div>
         <h3 className="task-text">{t.title}</h3>
         <CheckResult check={t.execution?.verification} />
@@ -308,7 +308,13 @@ export function TaskSearch({ mine }: { mine: boolean }) {
                     >
                       <Avatar item={who(t.assignee)} />
                       <span className="truncate spacer">{t.title}</span>
-                      <span className="muted">{tr(statuses[t.status])}</span>
+                      <span className="muted">
+                        {t.status !== 'todo'
+                          ? tr(statuses[t.status])
+                          : isBlocked(t, p)
+                            ? tr('Waiting on steps')
+                            : tr('Ready to start')}
+                      </span>
                       <ChevronRight size={15} />
                     </button>
                   ))}

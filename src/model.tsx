@@ -1,6 +1,17 @@
 import { useI18n, getLanguage, translate } from './i18n'
 import { createContext, useContext, useState, type ReactNode } from 'react'
-import { Check, CircleDashed, Clock3, Copy, Eye, LoaderCircle, X, UserRound, CircleCheck } from 'lucide-react'
+import {
+  Check,
+  CircleDashed,
+  CirclePlay,
+  Clock3,
+  Copy,
+  Eye,
+  LoaderCircle,
+  X,
+  UserRound,
+  CircleCheck,
+} from 'lucide-react'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import claude from '@lobehub/icons-static-svg/icons/claude-color.svg'
 import grok from '@lobehub/icons-static-svg/icons/grok.svg'
@@ -280,12 +291,20 @@ export function Avatar({
     </span>
   )
 }
-export function Badge({ status }: { status: Status }) {
+/** `blocked` tells a queued task that can start now from one still waiting on earlier steps. */
+export function Badge({ status, blocked }: { status: Status; blocked?: boolean }) {
   const { tr } = useI18n()
+  if (status === 'todo' && blocked !== undefined)
+    return (
+      <span className={'badge ' + (blocked ? 'todo' : 'ready')}>
+        {blocked ? <Clock3 size={16} /> : <CirclePlay size={16} />}
+        {blocked ? tr('Waiting on steps') : tr('Ready to start')}
+      </span>
+    )
   const Icon = { todo: CircleDashed, running: LoaderCircle, review: Eye, done: CircleCheck }[status]
   return (
     <span className={'badge ' + status}>
-      <Icon size={15} />
+      <Icon size={16} />
       {tr(statuses[status])}
     </span>
   )
