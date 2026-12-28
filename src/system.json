@@ -1,4 +1,8 @@
 {
+  "Нет ответа от владельца. Проверьте ссылку и подключение. Flockwork должен быть открыт на обоих Mac.": "No response from the owner. Check the link and your connection. Keep Flockwork open on both Macs.",
+  "Слишком много данных для передачи доски. Создайте отдельную команду для этого проекта.": "This board is too large to share. Create a separate team for this project.",
+  "Обновите доску и повторите изменение.": "Refresh the board and try the change again.",
+  "Приглашение уже создано.": "An invitation already exists.",
   "Проект изменился или срок черновика истёк. Откройте редактор заново.": "The project changed or this draft expired. Reopen the editor.",
   "Изменений нет. Уточните запрос.": "No changes were proposed. Try a more specific request.",
   "Связанная задача не найдена": "Linked task not found",
@@ -22,7 +26,6 @@
   "Открыт пример с готовыми ответами": "Sample with saved responses opened",
   "Обновлён проект ·": "Project updated ·",
   "Сначала отключите резерв, вебхук, расписание и остановите запуски пайплайна.": "Disable backup, the webhook and the schedule, and stop pipeline runs first.",
-  "Сначала остановите запуски в проекте.": "Stop all runs in this project first.",
   "Единственный проект удалить нельзя": "You can’t delete the only project",
   "Удалён проект ·": "Project deleted ·",
   "Добавлен агент ·": "Agent added ·",

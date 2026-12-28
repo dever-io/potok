@@ -1,3 +1,4 @@
+import { boardAction, boardMenu, initializeBoards } from './boards.mjs'
 import { canChoose, chooseFolder, localFolders, folderFor, verifyFolder } from './workfolders.mjs'
 import { execFile } from 'node:child_process'
 import { liveAction, initializeLive, invitation } from './live.mjs'
@@ -110,6 +111,7 @@ function data(req, userId = req.userId) {
   const canLaunch = req.local && db.teams.some((g) => g.demo && g.owner === userId)
   return {
     ...snapshot(userId),
+    ...(canLaunch && boardMenu(userId)),
     ...(canLaunch && canChoose && { workfolders: localFolders(db, userId) }),
     pipelines: canLaunch ? pipelineStatus(userId) : [],
     fileProjects: canLaunch ? personalFiles(userId).map((a) => a.projectId) : [],
@@ -241,6 +243,15 @@ app.post(
     res.json({ value, data: data(req) })
   },
 )
+app.post('/api/board/:action', async (req, res) => {
+  check(
+    req.device && req.get('origin') === req.protocol + '://' + req.get('host'),
+    'Только с локальной доски.',
+    403,
+  )
+  const result = await boardAction(req.userId, req.params.action, req.body)
+  res.json(result ?? { data: data(req) })
+})
 app.post('/api/share', async (req, res) => {
   check(req.local, 'Доступно только на компьютере с сервером', 403)
   check(typeof req.body.enable === 'boolean', 'Укажите режим доступа')
@@ -323,6 +334,7 @@ app.listen(port, host, (error) => {
   if (error) throw error
   initializeResults()
   initializeLive()
+  initializeBoards()
   initializeRunner()
   initializePipelines()
   console.log('Flockwork · http://' + host + ':' + port)

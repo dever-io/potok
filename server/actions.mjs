@@ -144,6 +144,8 @@ define(
     if (s.archives) s.archives = s.archives.filter((a) => !leaving(a))
     unassign(g, a.userId)
     for (const agent of g.agents.filter((i) => i.owner === a.userId)) removeAgent(s, g, agent)
+    if (s.boardHosts)
+      s.boardHosts = s.boardHosts.filter((e) => e.teamId !== g.id || (e.member && e.member !== a.userId))
     g.members = g.members.filter((m) => m !== a.userId)
     s.tokens = s.tokens.filter((k) => k.teamId !== g.id || k.userId !== a.userId)
     s.invites = s.invites.filter((i) => i.teamId !== g.id)
@@ -312,6 +314,7 @@ define(
     if (s.archives) s.archives = s.archives.filter((a) => a.projectId !== p.id)
     check(!p.tasks.some(busy), 'Сначала остановите запуски в проекте.')
     check(g.projects.length > 1, 'Единственный проект удалить нельзя')
+    if (s.boardHosts) s.boardHosts = s.boardHosts.filter((e) => e.member || e.projectId !== p.id)
     g.projects = g.projects.filter((v) => v !== p)
     record('Удалён проект · ' + p.name)
   },

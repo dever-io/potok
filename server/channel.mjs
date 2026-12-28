@@ -23,7 +23,7 @@ const address =
     : { protocol: 'wss', host: 'broker.emqx.io', port: 8084, path: '/mqtt' }
 const keyText = /^[\w-]{43}\.[\w-]{43}$/
 const raw = (x) => Buffer.from(x, 'base64url')
-export function channel(invitation, onMessage, identity) {
+export function channel(invitation, onMessage, identity, purpose = 'run') {
   const owner = identity ? identity.owner : !invitation
   const privateKey = identity
     ? createPrivateKey({ format: 'jwk', key: identity.key })
@@ -38,7 +38,8 @@ export function channel(invitation, onMessage, identity) {
     'Ссылка Flockwork повреждена.',
   )
   check(!owner || host === mine, 'Ошибка ключа приглашения.')
-  const topic = 'potok/v1/' + createHash('sha256').update(code).digest('hex') + '/'
+  const prefix = purpose === 'board' ? 'flockwork/board/v1/' : 'potok/v1/'
+  const topic = prefix + createHash('sha256').update(code).digest('hex') + '/'
   const inbox = owner ? 'owner' : 'guest'
   const outbox = owner ? 'guest' : 'owner'
   const parts = new Map()

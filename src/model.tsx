@@ -131,6 +131,9 @@ export type PipelineState = {
 }
 export type FolderSelection = { ticket: string; path: string }
 export type Data = {
+  boardId?: string
+  invitations?: { id: string; teamId: string; projectId: string; link: string; until: number }[]
+  boards?: { id: string; name: string }[]
   workfolders?: Record<string, { id: string; path: string }>
   fileProjects: string[]
   pipelines: PipelineState[]
@@ -149,6 +152,7 @@ export type Screen =
   | 'start-project'
   | 'pipeline'
   | 'task'
+  | 'new-task'
   | 'revise'
   | 'note'
   | 'team'
@@ -236,7 +240,10 @@ export async function request(route: string, body?: object, signal?: AbortSignal
         : { headers, signal },
   )
   const json = await r.json()
-  if (!r.ok) throw new Error(json.error || translate(getLanguage(), 'Couldn’t save changes'))
+  if (!r.ok)
+    throw Object.assign(new Error(json.error || translate(getLanguage(), 'Couldn’t save changes')), {
+      status: r.status,
+    })
   return json
 }
 export function Avatar({

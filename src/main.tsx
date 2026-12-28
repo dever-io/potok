@@ -1,3 +1,4 @@
+import { boardId, boardCode, SharedPage } from './SharedBoard'
 import { FolderCode } from 'lucide-react'
 import { LanguageSwitch, useI18n } from './i18n'
 import { localizedWorkspace } from './localize'
@@ -288,7 +289,10 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
   }
   async function run(action: string, args: Record<string, unknown> = {}) {
     try {
-      const r = await request(action, { teamId: team.id, ...args })
+      const input = { teamId: team.id, ...args }
+      const r = data.boardId
+        ? await request('board/edit', { id: data.boardId, action, input })
+        : await request(action, input)
       if (action === 'apply_plan') setView('blocks')
       setData(r.data)
       return r.value
@@ -390,6 +394,12 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
             <ChevronsUpDown size={16} />
           </button>
           <nav>
+            {data.boardId && (
+              <button onClick={() => location.assign('/')}>
+                <ArrowRight style={{ transform: 'rotate(180deg)' }} />
+                {tr('Go to workspace')}
+              </button>
+            )}
             <button onClick={() => open('search')}>
               <Search />
               {tr('Search')}
@@ -434,9 +444,11 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
             ))}
             <h3>
               {tr('Agents')}
-              <button title={tr('Add agent')} onClick={() => open('agent')}>
-                <Plus />
-              </button>
+              {!data.boardId && (
+                <button title={tr('Add agent')} onClick={() => open('agent')}>
+                  <Plus />
+                </button>
+              )}
             </h3>
             {team.agents.map((a) => (
               <button
@@ -473,7 +485,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                 />
               </button>
             ))}
-            {!team.agents.length && (
+            {!data.boardId && !team.agents.length && (
               <button onClick={() => open('agent')}>
                 <Plus />
                 {tr('Connect an agent')}
@@ -560,10 +572,23 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                   ))}
                   {team.members.length > 2 && <span>+{team.members.length - 2}</span>}
                 </button>
-                <button className="invite" title={tr('Invite member')} onClick={() => open('invite')}>
-                  <UserRoundPlus size={17} />
-                </button>
+                {!data.boardId && (
+                  <button className="invite" title={tr('Invite member')} onClick={() => open('invite')}>
+                    <UserRoundPlus size={17} />
+                  </button>
+                )}
                 <span className="divider" />
+                {(data.boardId || data.canLaunch) && (
+                  <button
+                    className={data.boardId ? 'primary new' : 'icon'}
+                    title={tr('New task')}
+                    aria-label={tr('New task')}
+                    onClick={() => open('new-task')}
+                  >
+                    <Plus />
+                    {data.boardId && <span>{tr('New task')}</span>}
+                  </button>
+                )}
                 {data.canLaunch && (
                   <button
                     className="primary new"
@@ -719,4 +744,10 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
     </AppContext.Provider>
   )
 }
-createRoot(document.getElementById('root')!).render(<Init />)
+createRoot(document.getElementById('root')!).render(
+  boardCode || boardId ? (
+    <SharedPage>{(data, setData) => <Workspace data={data} setData={setData} />}</SharedPage>
+  ) : (
+    <Init />
+  ),
+)

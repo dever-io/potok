@@ -1,3 +1,4 @@
+import { InternetInvite, SharedTeams, NewTask } from './SharedBoard'
 import { useFolderPicker } from './WorkFolder'
 import { ProjectLaunch } from './Launch'
 import { activity } from './localize'
@@ -36,6 +37,12 @@ function Invite() {
   return (
     <Modal title={tr('Invite member')}>
       <div className="stack">
+        {data.canLaunch && team.owner === data.me.id && (
+          <>
+            <InternetInvite />
+            <strong>{tr('Local access')}</strong>
+          </>
+        )}
         <p>
           {tr(
             'This link opens “{project}”. The new member will have access to all projects in “{team}” and can connect their own agents.',
@@ -294,7 +301,7 @@ function Settings({ create }: { create: boolean }) {
             <ChevronRight size={16} />
           </button>
         )}
-        {!create && (
+        {!create && !data.boardId && (
           <button type="button" className="item" onClick={() => open('mcp')}>
             <img src={mcp} width="18" alt="" />
             <span className="spacer">{tr('MCP server')}</span>
@@ -395,6 +402,8 @@ export default function Dialogs() {
       return <Pipeline key={project.id} />
     case 'revise':
       return <ProjectRevision key={project.id} />
+    case 'new-task':
+      return <NewTask />
     case 'task':
       return <TaskDetail key={id} />
     case 'mine':
@@ -419,10 +428,12 @@ export default function Dialogs() {
       return (
         <Modal title={tr('Team')}>
           <div className="stack">
-            <button className="primary" onClick={() => open('invite')}>
-              <UserRoundPlus />
-              {tr('Invite member')}
-            </button>
+            {!data.boardId && (
+              <button className="primary" onClick={() => open('invite')}>
+                <UserRoundPlus />
+                {tr('Invite member')}
+              </button>
+            )}
             {team.members.map((m) => (
               <div key={m.id} className="row">
                 <Avatar item={m} size={39} />
@@ -470,10 +481,13 @@ export default function Dialogs() {
                 <Activity size={17} /> {tr('Activity')}
               </button>
             </div>
-            <button className="secondary" onClick={() => open('addTeam')}>
-              <Plus />
-              {tr('Create team')}
-            </button>
+            {!data.boardId && (
+              <button className="secondary" onClick={() => open('addTeam')}>
+                <Plus />
+                {tr('Create team')}
+              </button>
+            )}
+            <SharedTeams />
           </div>
         </Modal>
       )
