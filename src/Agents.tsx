@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { specialties } from './specialties'
 import {
   BookOpenText,
-  Sparkles,
+  Library,
   Languages,
   ListCollapse,
   PenLine,
@@ -128,7 +128,7 @@ export function AgentSettings({ agent }: { agent?: Agent }) {
           )}
           {mine && (
             <div className="auto-skill-info">
-              <Sparkles size={19} />
+              <Library size={19} />
               <div>
                 <strong>{tr('Automatic skills')}</strong>
                 <p>

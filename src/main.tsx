@@ -23,7 +23,8 @@ import {
   CalendarClock,
   Plus,
   Search,
-  Sparkles,
+  ListTree,
+  MessageSquare,
   Settings2,
   SlidersHorizontal,
   Workflow,
@@ -38,6 +39,7 @@ import {
   colors,
   Empty,
   statuses,
+  isBlocked,
   Badge,
   type Status,
   type Data,
@@ -46,6 +48,7 @@ import {
   type Screen,
 } from './model'
 import Board from './Board'
+import { blockLabel } from './layout.js'
 import { ProjectStartButton } from './Launch'
 import { ColorBoard } from './ColorBlocks'
 import { LiveBoard } from './LiveBoard'
@@ -531,7 +534,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                 aria-label={tr('AI planner')}
                 onClick={() => open('plan')}
               >
-                <Sparkles />
+                <ListTree />
                 <span>{tr('AI planner')}</span>
               </button>
             )}
@@ -691,7 +694,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                       background:
                         'conic-gradient(var(--blue) ' +
                         (100 * done) / (project.tasks.length || 1) +
-                        '%, #dfe4ed 0)',
+                        '%, var(--track) 0)',
                     }}
                   />
                   <span>
@@ -705,14 +708,34 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                 <Board key={project.id} tasks={tasks} fitKey={fitKey} isFilter={isFilter} />
               ) : (
                 <div className="listview">
-                  {tasks.map((t) => (
-                    <button key={t.id} onClick={() => open('task', { id: t.id })}>
-                      <Avatar item={who(t.assignee)} />
-                      <strong>{t.title}</strong>
-                      <span className="spacer muted">{who(t.assignee)?.name}</span>
-                      <Badge status={t.status} />
-                    </button>
-                  ))}
+                  <div className="list-rows">
+                    {tasks.map((t) => {
+                      const person = who(t.assignee)
+                      const after = t.depends
+                        .map((id) => blockLabel(project.tasks.findIndex((d) => d.id === id)))
+                        .join(', ')
+                      return (
+                        <button key={t.id} onClick={() => open('task', { id: t.id })}>
+                          <span className="muted">{blockLabel(project.tasks.indexOf(t))}</span>
+                          <strong>{t.title}</strong>
+                          <span className="identity">
+                            <Avatar item={person} size={24} />
+                            <span className="truncate">{person?.name || tr('Unassigned')}</span>
+                          </span>
+                          <span className="muted">{after && tr('After {blocks}', { blocks: after })}</span>
+                          <span className="comments">
+                            {!!t.comments.length && (
+                              <>
+                                <MessageSquare size={16} />
+                                {t.comments.length}
+                              </>
+                            )}
+                          </span>
+                          <Badge status={t.status} blocked={isBlocked(t, project)} />
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
               )}
               {!tasks.length && (isFilter || !project.notes.length || view === 'list') && (
@@ -720,7 +743,7 @@ function Workspace({ data, setData }: { data: Data; setData: (d: Data) => void }
                   <Empty>{isFilter ? tr('No tasks match your filters') : tr('Create your first task')}</Empty>
                   {!isFilter && data.canLaunch && (
                     <button className="primary start-plan" onClick={() => open('plan')}>
-                      <Sparkles /> {tr('Plan with AI')}
+                      <ListTree /> {tr('Plan with AI')}
                     </button>
                   )}
                   {(isFilter || data.canLaunch) && (

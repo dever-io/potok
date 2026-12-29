@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react'
+import { Library } from 'lucide-react'
 import { useI18n } from './i18n'
 import { specialties } from './specialties'
 import { taskSkills } from './taskSkills'
@@ -32,7 +32,7 @@ export function SkillBadge({
     </span>
   ) : (
     <div className="task-skills" role="status">
-      <Sparkles size={15} />
+      <Library size={15} />
       <span>{label}</span>
       {labels.length ? (
         labels.map((name) => (

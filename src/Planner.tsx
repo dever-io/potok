@@ -4,7 +4,7 @@ import { selectedSteps } from './chatDraft'
 import { planningRole, proposedAssignee, specialties } from './specialties'
 import { useI18n } from './i18n'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronRight, FileText, LoaderCircle, PenLine, ScanText, Sparkles } from 'lucide-react'
+import { ArrowLeft, ChevronRight, FileText, LoaderCircle, PenLine, ScanText, ListTree } from 'lucide-react'
 import { ClientInfo, useClient } from './Launch'
 import { Modal, models, request, useApp, type Provider, type Skill } from './model'
 import { usePlanSaved, PlanReview, type PlannedTask, type Variant } from './PlanReview'
@@ -430,7 +430,7 @@ export function Planner({
                 <small>{tr('A new response will replace both drafts and your edits.')}</small>
               )}
               <button className="primary" disabled={!ready} onClick={generate}>
-                <Sparkles />
+                <ListTree />
                 {variants.length ? tr('Regenerate') : tr('Create plan')}
               </button>
               {variants.length > 0 && (

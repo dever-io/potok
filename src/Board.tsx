@@ -53,7 +53,7 @@ type CardNode = Node<
 >
 function Card({ data }: NodeProps<CardNode>) {
   const { system, tr } = useI18n()
-  const { who, project } = useApp()
+  const { who, project, tracking } = useApp()
   if (data.note) return <div className="note">{data.note.text}</div>
   const t = data.task!
   const person = who(t.assignee)
@@ -109,7 +109,7 @@ function Card({ data }: NodeProps<CardNode>) {
               {isBlocked(t, project) ? tr('Waiting on steps') : tr('Scheduled')}
             </span>
           ) : (
-            <Badge status={t.status} />
+            <Badge status={t.status} blocked={tracking ? undefined : isBlocked(t, project)} />
           )}
           {job?.state === 'running' && <LiveTime started={job.startedAt} />}
           <div className="spacer" />
@@ -236,7 +236,7 @@ function Controls({
       {map && (
         <MiniMap
           className="mapbox"
-          maskColor="#edf1f98c"
+          maskColor="#efeee88c"
           nodeBorderRadius={7}
           pannable
           zoomable

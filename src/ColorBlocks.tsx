@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, CircleAlert, CircleStop, Clock3, MessageSquare, StickyNote } from 'lucide-react'
+import { CircleAlert, CircleStop, Clock3, MessageSquare, StickyNote } from 'lucide-react'
 import { useI18n } from './i18n'
-import { Avatar, Badge, isAgent, isBlocked, useApp, type Skill, type Task } from './model'
+import { Avatar, Badge, isAgent, isBlocked, statuses, useApp, type Skill, type Task } from './model'
 import { LiveTime, runMessage } from './Launch'
 import { kindOf } from './diagram'
 import { blockLabel, stageLayout } from './layout.js'
@@ -19,7 +19,7 @@ type GridProps = {
 
 function Activity({ task }: { task: Task }) {
   const { tr, system } = useI18n()
-  const { project } = useApp()
+  const { project, tracking } = useApp()
   const job = task.execution
   return (
     <>
@@ -40,7 +40,7 @@ function Activity({ task }: { task: Task }) {
             {isBlocked(task, project) ? tr('Waiting on steps') : tr('Scheduled')}
           </span>
         ) : (
-          <Badge status={task.status} />
+          <Badge status={task.status} blocked={tracking ? undefined : isBlocked(task, project)} />
         )}
         {job?.state === 'running' && <LiveTime started={job.startedAt} />}
         {!!task.comments.length && (
@@ -64,6 +64,41 @@ function Activity({ task }: { task: Task }) {
         )
       )}
     </>
+  )
+}
+
+/** Answers to accept, failed runs and my own tasks that are free to start. */
+function NeedsAttention() {
+  const { tr } = useI18n()
+  const { project, me, open, tracking } = useApp()
+  if (tracking) return null
+  const items = project.tasks.flatMap((task, index) => {
+    const reason =
+      task.status === 'done'
+        ? ''
+        : task.execution?.state === 'failed'
+          ? tr('Error')
+          : task.status === 'review'
+            ? tr(statuses.review)
+            : task.status === 'todo' && task.assignee === me.id && !isBlocked(task, project)
+              ? tr('Ready to start')
+              : ''
+    return reason ? [{ task, index, reason }] : []
+  })
+  if (!items.length) return null
+  return (
+    <div className="needs-you" role="group" aria-label={tr('Needs attention')}>
+      <span>{tr('Needs attention')}</span>
+      {items.slice(0, 3).map(({ task, index, reason }) => (
+        <button key={task.id} type="button" onClick={() => open('task', { id: task.id })}>
+          <span className="truncate">
+            {blockLabel(index)} · {task.title}
+          </span>
+          <small>{reason}</small>
+        </button>
+      ))}
+      {items.length > 3 && <small>+{items.length - 3}</small>}
+    </div>
   )
 }
 
@@ -116,7 +151,13 @@ export function StageGrid({ rows, visible, select, active, live }: GridProps) {
           <span className="color-letter" title={category} aria-label={category + ' ' + labels.get(row.id)}>
             {labels.get(row.id)}
           </span>
-          {depends && <span className="block-after">{tr('After {blocks}', { blocks: depends })}</span>}
+          {depends && (
+            <span
+              className={'block-after' + (live && !isBlocked(project.tasks[index], project) ? ' met' : '')}
+            >
+              {tr('After {blocks}', { blocks: depends })}
+            </span>
+          )}
         </span>
         <strong title={row.title}>{row.title || tr('Untitled')}</strong>
         <span className="identity inline">
@@ -135,9 +176,7 @@ export function StageGrid({ rows, visible, select, active, live }: GridProps) {
           {live && (
             <div className="stage-heading">
               <h2>{tr('Stage order')}</h2>
-              <span>
-                {tr('Left to right')} <ArrowRight size={18} />
-              </span>
+              <NeedsAttention />
             </div>
           )}
           <div className="stage-columns">
